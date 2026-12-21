@@ -11,7 +11,7 @@ import (
 )
 
 // lsblkCols: só colunas de leitura. MOUNTPOINTS (util-linux >= 2.37) pode faltar em sistema velho: o fallback é MOUNTPOINT.
-const lsblkCols = "NAME,PATH,MAJ:MIN,RM,RO,TYPE,TRAN,FSTYPE,LABEL,UUID,MOUNTPOINTS"
+const lsblkCols = "NAME,PATH,MAJ:MIN,RM,RO,TYPE,TRAN,FSTYPE,LABEL,UUID,PARTTYPE,MOUNTPOINTS"
 
 type flex bool
 
@@ -37,6 +37,7 @@ type lsblkDev struct {
 	FSType      string     `json:"fstype"`
 	Label       string     `json:"label"`
 	UUID        string     `json:"uuid"`
+	PartType    string     `json:"parttype"`
 	Mountpoints []*string  `json:"mountpoints"`
 	Mountpoint  string     `json:"mountpoint"`
 	Children    []lsblkDev `json:"children"`
@@ -55,11 +56,25 @@ func (d lsblkDev) mounts() []string {
 	return out
 }
 
-var systemMounts = map[string]bool{"/": true, "/boot": true, "/boot/efi": true, "/usr": true, "/var": true, "/home": true, "/opt": true, "/etc": true, "[SWAP]": true}
+// systemMounts são as pastas do sistema: o disco que tem "/" ou qualquer montagem dentro delas (/var/lib/x, /boot/efi...) é do
+// sistema. A comparação é por prefixo de caminho inteiro (/var casa /var/lib, não /variado).
+var systemMounts = []string{"/boot", "/usr", "/var", "/home", "/opt", "/etc", "/srv", "/snap"}
+
+func isSystemMount(m string) bool {
+	if m == "/" || m == "[SWAP]" {
+		return true
+	}
+	for _, p := range systemMounts {
+		if m == p || strings.HasPrefix(m, p+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 func (d lsblkDev) holdsSystem() bool {
 	for _, m := range d.mounts() {
-		if systemMounts[m] {
+		if isSystemMount(m) {
 			return true
 		}
 	}
@@ -69,6 +84,29 @@ func (d lsblkDev) holdsSystem() bool {
 		}
 	}
 	return false
+}
+
+// holdsRoot: o disco tem a montagem "/" (sem ela não dá para saber qual é o disco do sistema).
+func (d lsblkDev) holdsRoot() bool {
+	for _, m := range d.mounts() {
+		if m == "/" {
+			return true
+		}
+	}
+	for _, c := range d.Children {
+		if c.holdsRoot() {
+			return true
+		}
+	}
+	return false
+}
+
+// serviceParts são os PARTTYPE de partições de serviço (GPT em GUID, MBR em hexadecimal): EFI, recovery do Windows, boot da
+// Apple, reservada da Microsoft, BIOS boot e a EFI do MBR (0xef).
+var serviceParts = map[string]bool{
+	"c12a7328-f81f-11d2-ba4b-00a0c93ec93b": true, "de94bba4-06d1-4d40-a16a-bfd50179d6ac": true,
+	"426f6f74-0000-11aa-aa11-00306543ecc1": true, "e3c9e316-0b5c-4db8-817d-f92df00215ae": true,
+	"21686148-6449-6e6f-744e-656564454649": true, "0xef": true, "0x27": true,
 }
 
 // dataFS são os sistemas de arquivos de dados que o toolkit mostra quando não montados.
@@ -91,7 +129,7 @@ func listLinux(ctx context.Context, d Deps) ([]Volume, error) {
 	}
 	sysFound := false
 	for _, b := range doc.Blockdevices {
-		if b.holdsSystem() {
+		if b.holdsRoot() {
 			sysFound = true
 		}
 	}
@@ -128,12 +166,20 @@ func listLinux(ctx context.Context, d Deps) ([]Volume, error) {
 				v.refuse(RefSameDisk, "está no mesmo disco físico que o sistema")
 			case miErr != nil || len(mounts) == 0:
 				v.refuse(RefUnknown, "não deu para ler /proc/self/mountinfo")
+			case serviceParts[strings.ToLower(strings.TrimSpace(leaf.PartType))]:
+				v.refuse(RefPartition, "partição de serviço (EFI, Recovery ou reservada)")
+			case !validUUID(leaf.UUID):
+				v.refuse(RefIdentity, "o volume não tem UUID: sem ele não dá para provar que é o mesmo volume")
 			case !ok:
 				v.refuse(RefIdentity, "não deu para ler o dispositivo do volume")
 			default:
 				mt, found := mounts[mountKey{maj, minor}]
 				if !found {
 					v.refuse(RefUnknown, "o volume não aparece no mountinfo")
+					break
+				}
+				if mt.root != "/" {
+					v.refuse(RefIdentity, "é a montagem de uma subpasta (bind), não do volume inteiro")
 					break
 				}
 				v.Mount = mt.point
@@ -169,6 +215,7 @@ func linuxLeaves(disk lsblkDev) []lsblkDev {
 type mountKey struct{ maj, min uint64 }
 type mountInfo struct {
 	point string
+	root  string // campo "raiz" do mountinfo: "/" = o volume inteiro; outro = bind de subpasta
 	ro    bool
 }
 
@@ -196,14 +243,14 @@ func parseMountinfo(s string) map[mountKey]mountInfo {
 			continue
 		}
 		k := mountKey{maj, minor}
-		if _, dup := out[k]; dup {
-			continue
+		if prev, dup := out[k]; dup && (prev.root == "/" || unescapeMount(f[3]) != "/") {
+			continue // fica a primeira montagem da raiz do volume; um bind de subpasta nunca a substitui
 		}
 		ro := hasOpt(f[5], "ro")
 		if dash+3 < len(f) {
 			ro = ro || hasOpt(f[dash+3], "ro")
 		}
-		out[k] = mountInfo{point: unescapeMount(f[4]), ro: ro}
+		out[k] = mountInfo{point: unescapeMount(f[4]), root: unescapeMount(f[3]), ro: ro}
 	}
 	return out
 }

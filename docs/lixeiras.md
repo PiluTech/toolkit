@@ -18,9 +18,11 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 
 | Nome | Categoria | Origem | Vem marcada | Pode apagar |
 |---|---|---|---|---|
-| `$RECYCLE.BIN`, `RECYCLER`, `RECYCLED` | lixeira | Windows | sim | sim |
+| `$RECYCLE.BIN` | lixeira | Windows | sim | sim |
+| `RECYCLER`, `RECYCLED` | lixeira | Windows | **só com prova no conteúdo** | sim |
 | `.Trashes` | lixeira | macOS | sim | sim |
-| `.Trash-<uid>` (só dígitos ASCII), `.Trash` | lixeira | Linux | sim | sim |
+| `.Trash-<uid>` (só dígitos ASCII) | lixeira | Linux | sim | sim |
+| `.Trash` | lixeira | Linux | **só com prova no conteúdo** | sim |
 | `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` | resto de sistema | macOS | **não** | sim |
 | `.DS_Store` (arquivo), `._*` (arquivo, só na raiz) | resto de sistema | macOS | **não** | sim |
 | `.DocumentRevisions-V100` | só mostrar | macOS | não | **nunca** (guarda versões de documentos) |
@@ -29,6 +31,12 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 | `FOUND.nnn` (3 dígitos, do chkdsk) | só mostrar | Windows | não | **nunca** |
 
 "Nunca apagar" é propriedade da **classificação** (`Spec.Deletable=false`), não da tela: o apagar do PR 2 recusa por ela.
+**Nomes ambíguos** (`RECYCLER`, `RECYCLED`, `.Trash`): são nomes que uma pessoa também pode dar a uma pasta comum. Só vêm marcadas com
+**evidência no conteúdo**: `RECYCLER` com uma pasta `S-1-5-*` (SID) ou `desktop.ini`/`INFO2`/`$I*`/`$R*`; `RECYCLED` com
+`desktop.ini`/`INFO2`/`$I*`/`$R*`; `.Trash` com uma pasta de uid (só dígitos) que tenha `files` ou `info`. Sem prova ficam
+**desmarcadas** (`Evidence=false`, `why="sem-prova"`) e a tela diz "nome igual ao de uma lixeira, sem prova no conteúdo".
+`$RECYCLE.BIN` e `.Trashes` seguem marcadas (nome específico demais para ser pasta de usuário).
+
 Se um nome da lista aparece como o tipo errado (um link no lugar da pasta, um arquivo onde se espera pasta) a entrada vira
 `ignorado`: não é lida, não é seguida e nunca é apagável.
 
@@ -42,21 +50,33 @@ Se o disco do sistema não puder ser identificado, **nenhum** volume é candidat
 | SO | Como lista (só leitura) | Prova de "externo" |
 |---|---|---|
 | macOS | `diskutil info -plist /` (disco do sistema) e `diskutil list -plist external`; para cada volume montado `diskutil info -plist <id>` | `Internal=false` E `RemovableMediaOrExternalDevice=true`, disco físico (lojas do APFS) diferente do do sistema |
-| Linux | `lsblk -J -b -o ...` e `/proc/self/mountinfo` | disco com `TRAN=usb` ou `RM`, que não guarda `/`, `/boot`, `/home`, `/usr`, `/var`, `/opt`, `/etc`; sem `mountinfo` não prova |
+| Linux | `lsblk -J -b -o ...` e `/proc/self/mountinfo` | disco com `TRAN=usb` ou `RM`, **e** só se o `lsblk` achou a montagem `/` em algum disco; o disco do sistema é o que tem `/` ou qualquer montagem **dentro** de `/boot`, `/usr`, `/var`, `/home`, `/opt`, `/etc`, `/srv`, `/snap` (por prefixo de caminho inteiro); bind de subpasta (campo raiz do `mountinfo` diferente de `/`) é recusado; sem `mountinfo` não prova |
 | Windows | UM script PowerShell só com `Get-*` (`Get-Disk`, `Get-Partition`, `Get-Volume`, `Get-CimInstance Win32_Volume`) | disco com barramento `USB`, fora do disco da partição de sistema/boot e de `%SystemDrive%` |
 
-**Imagem de disco anexada pelo usuário** (um `.dmg` aberto) conta como externa se estiver num disco inteiro diferente do sistema:
-é assim que o teste real é possível. Imagem do sistema (`SystemImage`, `OSInternalMedia`) é recusada. Cartão SD de leitor interno
+**Imagem de disco montada é recusada** (`RefImage`): `BusProtocol = "Disk Image"` ou `VirtualOrPhysical = Virtual`. O `diskutil`
+as lista como "externas", e o que apareceu na prática foi até o runtime do simulador do iOS: não são disco que alguém ligou. O teste
+real em volume virtual liga uma exceção que só existe em teste: o campo **não exportado** `Deps.allowImages`, que só o código do pacote
+(os `_test.go`) consegue escrever; **não existe flag nem variável de ambiente** no binário que faça isso, e o teste real confere que, sem
+o campo, a imagem é recusada. Imagem do sistema (`SystemImage`, `OSInternalMedia`) segue recusada.
+
+**Partição de serviço** (`RefPartition`): EFI, Apple_Boot, Recovery, reservada da Microsoft e BIOS boot, mesmo montada num disco
+externo, são recusadas pelo tipo (`Content` no macOS; `PARTTYPE` do `lsblk` no Linux, GUID ou `0xef`; `Type`/`GptType` do
+`Get-Partition` no Windows, onde a mensagem diz "partição EFI, de recuperação ou reservada do Windows"). Cartão SD de leitor interno
 (`mmcblk`, sem `TRAN=usb` nem `RM`) nem aparece na lista do Linux (limite documentado). Disco interno que o sistema não lista como externo também não aparece.
 
-### Identidade presa ao descritor aberto
+### Identidade presa ao descritor aberto e reconsultada
 
 A raiz é aberta com `os.OpenRoot` e a **identidade é conferida no descritor**, não no caminho: `st_dev` da raiz montada tem de ser o
 `st_rdev` do nó de dispositivo que o `diskutil` anunciou (macOS) ou o `MAJ:MIN` do `lsblk` (Linux); no Windows, o número de série do
-volume lido no handle. Isso recusa uma pasta comum criada em `/Volumes/AlgumaCoisa` e um ponto de montagem trocado depois da
-listagem. O caminho do ponto de montagem **não pode passar por link** (`EvalSymlinks` tem de devolver o mesmo caminho).
-A identidade (UUID, dispositivo, `dev`, tipo de sistema de arquivos, ponto de montagem) vai no modelo e no `--json`: o PR 2
-reconfere os mesmos campos entre o plano e a execução.
+volume e o **GUID do volume** (`GetFinalPathNameByHandle`, VOLUME_NAME_GUID) lidos no handle. O caminho do ponto de montagem **não pode
+passar por link**.
+
+`st_dev` e nó sozinhos não percebem uma troca de volume no mesmo ponto de montagem. Por isso, **com a raiz já aberta, o toolkit
+reconsulta o sistema** (a mesma listagem) e exige que o volume daquele ponto de montagem tenha o mesmo nó, o mesmo `dev`, o mesmo
+número de série e o **mesmo UUID, não vazio** (e não só zeros). Se a reconsulta falha, o volume some ou o UUID mudou: recusado (`identidade`).
+**Sem UUID = recusado** no macOS, no Linux e no Windows (onde o UUID é o GUID do volume em `\\?\Volume{GUID}\`; o serial de 32 bits
+sozinho não basta). FAT/exFAT usam o que o sistema dá como UUID (o `diskutil` dá um, o `lsblk` dá o serial `XXXX-XXXX`); sem nenhum, o
+volume só aparece na lista de recusados. O PR 2 repete essa conferência entre o plano e a execução.
 
 ## Como lê cada entrada
 
@@ -66,8 +86,15 @@ reconfere os mesmos campos entre o plano e a execução.
 - Pasta em **outro dispositivo** (outro ponto de montagem) não é atravessada nem contada.
 - Tamanhos em unidades de 1000 (KB, MB, GB como o fabricante do disco anuncia).
 - "Itens" = tudo que some junto (arquivos e pastas dentro da entrada). Bytes = soma dos tamanhos dos arquivos comuns.
-- Limites: 500 000 itens por entrada, profundidade 64, 200 000 entradas na raiz, 5 minutos no total. Passou, o resultado diz
-  "pelo menos N" (`truncated`).
+- Limites: 500 000 itens por entrada, profundidade 64, 200 000 entradas na raiz, 5 minutos no total e **90 segundos por volume**
+  (volume travado não prende a ferramenta: a leitura roda à parte, estourou o prazo a lista é marcada incompleta com a nota de tempo).
+  Passou do limite de itens, o resultado diz "pelo menos N" (`truncated`).
+- **Lista incompleta** (`incomplete`): erro no meio da leitura da raiz, corte em 200 000 entradas ou tempo esgotado. Volta com nota, **nunca**
+  como "nenhuma lixeira", e **nada nela é apagável** (`why="lista-incompleta"`).
+- **Não apagável por inteiro** (`deletable=false`, com `why`): outro ponto de montagem dentro (`outro-ponto`), link/ponto de reanálise/
+  especial dentro (`links`), pasta não lida por inteiro (`nao-lida`), volume somente leitura. **Decisão (PR 1):** nada de exceção para links
+  nesta etapa; o PR 2 apaga a pasta inteira. Se o PR 2 vier a apagar item a item pelo `os.Root`, removendo o próprio link sem segui-lo,
+  essa regra é reaberta lá e documentada aqui. `default_marked` é sempre `false` quando não é apagável.
 - Nome cru lido do diretório fica em `Entry.Raw` (o PR 2 reabre por ele); tela e JSON mostram só `Entry.Name` (escapado por
   `textsafe`); rótulo do volume, ponto de montagem e mensagens de erro também passam por `textsafe`/`jsonSafe` na saída.
 
@@ -81,11 +108,15 @@ reconfere os mesmos campos entre o plano e a execução.
   contorna. Apague pelo Windows ou pelo Linux.
 - **Volume montado somente leitura:** mostra, nunca marca como apagável.
 - **Não montado / ilegível:** é dito. O toolkit **nunca monta** nada.
-- **Permissão:** no macOS, `.Trashes` (e volumes removíveis) pode exigir permissão: Ajustes do Sistema › Privacidade e Segurança ›
-  "Volumes removíveis" e, se continuar, "Acesso Total ao Disco" para o Terminal. Nas demais plataformas, a pasta de outro usuário ou
-  do administrador. O toolkit **nunca eleva sozinho** (sem `sudo`, sem UAC).
+- **Permissão, duas causas diferentes e duas notas diferentes:** `EPERM` (operação não permitida) é a proteção de privacidade do
+  macOS: Ajustes do Sistema › Privacidade e Segurança › "Volumes removíveis" e, se continuar, "Acesso Total ao Disco" para o Terminal (fora
+  do macOS, a nota fala de atributo imutável/ACL). `EACCES` é dono ou modo da pasta (outro usuário, administrador) e a nota **não**
+  fala de privacidade. O **`.Trashes` do Finder** (modo 1333, sem leitura) é caso comum: o tamanho não dá para ler, e a nota diz por quê
+  (cada usuário lê só `.Trashes/<uid>`). O toolkit **nunca eleva sozinho** (sem `sudo`, sem UAC). Notas em pt/en/es.
 
 ## Uso
+
+O comando está **oculto da ajuda** (`Hidden`) até o PR 3: continua executável por nome, mas não aparece em `toolkit --help`.
 
 ```
 toolkit lixeiras                       lista (texto, pt-BR/en/es por TOOLKIT_LANG/LANG)
@@ -110,7 +141,7 @@ teste passa a conhecer a única exceção.
 - Nome com UTF-8 inválido (normal em ext4): a leitura usa o `*os.Root` direto (o `os.Root.FS()` o recusaria via `fs.ValidPath`), então a pasta é contada e não vira "erro"; o teste cria o nome de verdade e pula onde o sistema de arquivos recusa (APFS), rodando no Linux.
 - Fixtures: macOS **reais** (`testdata/mac`, ver o README de lá; exFAT e APFS); Linux e Windows **sintéticos**.
 - **Teste real em volume virtual** (macOS): `TOOLKIT_REAL_VOLUME_TEST=1 ~/.maestri-local/build-slot.sh go test ./internal/lixeiras -run VolumeVirtual -v`,
-  FORA do sandbox do agente (o `hdiutil` precisa). Cria uma imagem exFAT, FAT32, APFS e HFS+ em pasta temporária, anexa com `-nobrowse`, planta
+  FORA do sandbox do agente (o `hdiutil` precisa). Cria uma imagem exFAT, FAT32, APFS e HFS+ em pasta temporária, anexa com `-nobrowse` (o desanexar é registrado **antes** de ler a saída do attach), planta
   as pastas, lista de verdade, confere contra uma caminhada independente e desanexa **só** o disco da imagem (`hdiutil detach -force <disco>`
   no `t.Cleanup`). Confere também que `/` nunca é candidato. Nunca toca em disco real.
 

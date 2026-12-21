@@ -18,17 +18,18 @@ type Refusal string
 // Motivos de recusa. Na dúvida o volume é recusado.
 const (
 	RefNone       Refusal = ""
-	RefSystem     Refusal = "sistema"        // é o volume do sistema ou parte do sistema
-	RefSameDisk   Refusal = "mesmo-disco"    // está no mesmo disco físico que o sistema
-	RefInternal   Refusal = "interno"        // disco interno
-	RefNetwork    Refusal = "rede"           // compartilhamento de rede ou sistema virtual
-	RefImage      Refusal = "imagem"         // imagem de disco do sistema
-	RefUnknown    Refusal = "duvida"         // não deu para provar que é externo
-	RefNotMounted Refusal = "nao-montado"    // existe, mas não está montado (nada é lido nem montado)
-	RefIdentity   Refusal = "identidade"     // o ponto de montagem não é o dispositivo anunciado
-	RefLink       Refusal = "ponto-e-link"   // o ponto de montagem é um link
-	RefOpen       Refusal = "nao-abre"       // não foi possível abrir a raiz
-	RefUnsupport  Refusal = "so-nao-suporta" // sistema operacional sem suporte
+	RefSystem     Refusal = "sistema"             // é o volume do sistema ou parte do sistema
+	RefSameDisk   Refusal = "mesmo-disco"         // está no mesmo disco físico que o sistema
+	RefInternal   Refusal = "interno"             // disco interno
+	RefNetwork    Refusal = "rede"                // compartilhamento de rede ou sistema virtual
+	RefImage      Refusal = "imagem"              // imagem de disco do sistema
+	RefUnknown    Refusal = "duvida"              // não deu para provar que é externo
+	RefNotMounted Refusal = "nao-montado"         // existe, mas não está montado (nada é lido nem montado)
+	RefIdentity   Refusal = "identidade"          // o ponto de montagem não é o dispositivo anunciado
+	RefLink       Refusal = "ponto-e-link"        // o ponto de montagem é um link
+	RefOpen       Refusal = "nao-abre"            // não foi possível abrir a raiz
+	RefUnsupport  Refusal = "so-nao-suporta"      // sistema operacional sem suporte
+	RefPartition  Refusal = "particao-de-sistema" // EFI, Recovery, reservada: partição de serviço, nunca de dados
 )
 
 // Volume é um volume visto pelo sistema. Os campos de texto vêm do disco e do sistema: só saem na tela/JSON limpos (textsafe).
@@ -81,7 +82,31 @@ type Entry struct {
 	OtherDevice   int        `json:"other_device"` // pastas em outro ponto de montagem dentro: ignoradas
 	Unreadable    int        `json:"unreadable"`   // pastas internas que o sistema não deixou ler
 	Err           string     `json:"err,omitempty"`
+	// Why é o código do motivo de não vir marcada ou de não ser apagável por inteiro (WhyOtherDevice, WhyLinks,
+	// WhyIncomplete, WhyNoEvidence, WhyReadOnly...). Vazio = sem ressalva.
+	Why string `json:"why,omitempty"`
+	// Evidence: o conteúdo provou que é uma lixeira (S-1-5-*, desktop.ini/INFO2, $I/$R, uid). Só importa para os nomes
+	// ambíguos (RECYCLER, Recycled, .Trash).
+	Evidence bool `json:"evidence"`
+	// PermKind separa o porquê da negação: PermPrivacy (EPERM: a proteção de privacidade do macOS) ou PermMode (EACCES: dono
+	// ou modo da pasta).
+	PermKind string `json:"perm_kind,omitempty"`
+	// NoRead: a própria pasta não tem bit de leitura (o .Trashes do Finder, modo 1333): o tamanho não dá para ler.
+	NoRead bool `json:"no_read,omitempty"`
 }
+
+// Códigos de Entry.Why e de Entry.PermKind.
+const (
+	WhyOtherDevice = "outro-ponto"      // há outro ponto de montagem dentro: não dá para apagar a pasta por inteiro
+	WhyLinks       = "links"            // há link/ponto de reanálise/especial dentro: não dá para apagar a pasta por inteiro
+	WhyIncomplete  = "lista-incompleta" // a leitura da raiz não terminou: nada é apagável
+	WhyNoEvidence  = "sem-prova"        // nome igual ao de uma lixeira, sem prova no conteúdo
+	WhyReadOnly    = "somente-leitura"
+	WhyState       = "nao-lida" // a pasta não foi lida por inteiro (permissão, erro, ignorada)
+
+	PermPrivacy = "privacidade" // EPERM
+	PermMode    = "modo"        // EACCES
+)
 
 // Note é uma observação do toolkit sobre um volume (limite honesto).
 type Note struct {
@@ -94,6 +119,9 @@ type VolumeReport struct {
 	Entries []Entry `json:"entries"`
 	Notes   []Note  `json:"notes,omitempty"`
 	Err     string  `json:"err,omitempty"`
+	// Incomplete: a leitura da raiz não terminou (erro no meio, corte em MaxRoot ou tempo). Nunca vira "nenhuma lixeira" e
+	// nada na lista é apagável.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // Report é o resultado de `toolkit lixeiras`.

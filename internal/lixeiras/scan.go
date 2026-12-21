@@ -3,21 +3,37 @@ package lixeiras
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"sort"
+	"time"
 
 	"github.com/PiluTech/toolkit/internal/textsafe"
 )
 
+// RootScan é o resultado da leitura da raiz.
+type RootScan struct {
+	Entries    []Entry
+	Incomplete bool
+	Err        string
+}
+
 // Limits seguram a leitura: um volume com milhões de itens na lixeira não pode travar a ferramenta nem encher a memória.
 // Passou do limite, o resultado diz "pelo menos" (Truncated).
 type Limits struct {
-	MaxItems int // itens por entrada da lista (padrão 500 000)
-	MaxDepth int // profundidade dentro da entrada (padrão 64)
-	MaxRoot  int // entradas lidas na raiz do volume (padrão 200 000)
+	VolumeTimeout time.Duration // tempo máximo de UM volume (padrão 90 s): volume travado não prende a ferramenta
+	MaxItems      int           // itens por entrada da lista (padrão 500 000)
+	MaxDepth      int           // profundidade dentro da entrada (padrão 64)
+	MaxRoot       int           // entradas lidas na raiz do volume (padrão 200 000)
 }
 
+func (l Limits) volumeTimeout() time.Duration {
+	if l.VolumeTimeout > 0 {
+		return l.VolumeTimeout
+	}
+	return 90 * time.Second
+}
 func (l Limits) items() int { return orDefault(l.MaxItems, 500_000) }
 func (l Limits) depth() int { return orDefault(l.MaxDepth, 64) }
 func (l Limits) root() int  { return orDefault(l.MaxRoot, 200_000) }
@@ -36,15 +52,18 @@ type Options struct {
 	Limits   Limits
 }
 
-// ScanRoot lê a RAIZ de um volume já aberto (fsys é a raiz: `os.Root.FS()` na vida real, MapFS nos testes) e devolve as
+// ScanRoot lê a RAIZ de um volume já aberto (fsys é a raiz: o *os.Root na vida real, MapFS nos testes) e devolve as
 // entradas da lista fechada. SÓ LEITURA, sem seguir link nem ponto de reanálise e sem atravessar outro dispositivo: cada nome
 // é conferido com Lstat e só uma PASTA comum é percorrida. Só a raiz é lida (nada de varredura do volume).
-func ScanRoot(ctx context.Context, fsys Tree, o Options) ([]Entry, error) {
+//
+// O erro devolvido é só o do contexto (cancelado ou prazo). Erro de leitura no meio da raiz e corte em MaxRoot NÃO são
+// silenciosos: o resultado volta Incomplete, e uma lista incompleta não tem nada apagável (docs/lixeiras.md).
+func ScanRoot(ctx context.Context, fsys Tree, o Options) (RootScan, error) {
 	rootDev, rootKnown := uint64(0), false
 	if fi, err := fsys.Lstat("."); err == nil {
 		rootDev, rootKnown = deviceOf(fi)
 	}
-	var out []Entry
+	var rs RootScan
 	var scanErr error
 	n := 0
 	err := fsys.ReadDir(".", func(d fs.DirEntry) bool {
@@ -53,6 +72,8 @@ func ScanRoot(ctx context.Context, fsys Tree, o Options) ([]Entry, error) {
 			return false
 		}
 		if n++; n > o.Limits.root() {
+			rs.Incomplete = true
+			rs.Err = fmt.Sprintf("limite de %d entradas na raiz", o.Limits.root())
 			return false
 		}
 		spec, ok := Classify(d.Name(), o.Fold)
@@ -64,17 +85,24 @@ func ScanRoot(ctx context.Context, fsys Tree, o Options) ([]Entry, error) {
 			scanErr = err
 			return false
 		}
-		out = append(out, e)
+		rs.Entries = append(rs.Entries, e)
 		return true
 	})
-	sort.Slice(out, func(i, j int) bool { return out[i].Raw < out[j].Raw })
+	sort.Slice(rs.Entries, func(i, j int) bool { return rs.Entries[i].Raw < rs.Entries[j].Raw })
 	if scanErr != nil {
-		return out, scanErr
+		return rs, scanErr
 	}
-	if err != nil && len(out) == 0 {
-		return nil, err
+	if err != nil {
+		rs.Incomplete = true
+		rs.Err = textsafe.Line(err.Error())
 	}
-	return out, nil
+	if rs.Incomplete {
+		for i := range rs.Entries {
+			e := &rs.Entries[i]
+			e.Deletable, e.DefaultMarked, e.Why = false, false, WhyIncomplete
+		}
+	}
+	return rs, nil
 }
 
 // dirBatch é quantas entradas se leem de cada vez: um diretório com milhões de nomes não vira milhões de strings na memória
@@ -143,18 +171,111 @@ func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev u
 		return e, nil
 	}
 	e.State = StateOK
+	if e.Kind == "pasta" {
+		e.NoRead = fi.Mode().Perm()&0o444 == 0
+	}
 	if e.Kind == "arquivo" {
 		e.Items, e.Bytes = 1, fi.Size()
 	} else if err := walk(ctx, fsys, name, rootDev, rootKnown, o.Limits, &e); err != nil {
 		return e, err
 	}
-	e.Deletable = spec.Deletable && e.State == StateOK && !o.ReadOnly
+	if ambiguous[spec.Key] {
+		e.Evidence = e.State == StateOK && trashEvidence(fsys, name, spec.Key)
+	}
+	decide(&e, spec, o)
 	return e, nil
+}
+
+// ambiguous são os nomes que também aparecem como pasta comum de usuário: só valem como lixeira com prova no conteúdo.
+var ambiguous = map[string]bool{"RECYCLER": true, "RECYCLED": true, ".Trash": true}
+
+// decide fixa Deletable, DefaultMarked e Why. A classificação manda primeiro (só mostrar nunca apaga); depois o estado da
+// leitura, o volume, e o que há dentro: outro ponto de montagem ou link/ponto de reanálise/especial impedem apagar a pasta
+// por INTEIRO (decisão do PR 1: o PR 2 apaga a pasta toda; item a item pelo os.Root fica como alternativa a decidir lá, e
+// só então essa regra muda). Nunca vem marcada o que não é apagável.
+func decide(e *Entry, spec Spec, o Options) {
+	e.Deletable = spec.Deletable
+	switch {
+	case !spec.Deletable:
+		// só mostrar: sem ressalva a explicar
+	case e.State != StateOK || e.Unreadable > 0:
+		e.Deletable, e.Why = false, WhyState
+	case o.ReadOnly:
+		e.Deletable, e.Why = false, WhyReadOnly
+	case e.OtherDevice > 0:
+		e.Deletable, e.Why = false, WhyOtherDevice
+	case e.NotFollowed > 0:
+		e.Deletable, e.Why = false, WhyLinks
+	}
+	e.DefaultMarked = spec.DefaultMarked && e.Deletable
+	if e.DefaultMarked && ambiguous[spec.Key] && !e.Evidence {
+		e.DefaultMarked, e.Why = false, WhyNoEvidence
+	}
+}
+
+// trashEvidence procura, no conteúdo, a prova de que a pasta é mesmo uma lixeira: S-1-5-* (SID), desktop.ini/INFO2, $I/$R
+// (Windows) ou a pasta do uid com files/info (freedesktop). Lê só o primeiro nível (e um, para o uid), com teto.
+func trashEvidence(fsys Tree, name, key string) bool {
+	found, seen := false, 0
+	var uids []string
+	_ = fsys.ReadDir(name, func(d fs.DirEntry) bool {
+		if seen++; seen > 512 {
+			return false
+		}
+		n, low := d.Name(), lowerASCII(d.Name())
+		switch key {
+		case "RECYCLER", "RECYCLED":
+			if low == "desktop.ini" || low == "info2" || (len(n) > 2 && (low[:2] == "$i" || low[:2] == "$r")) {
+				found = true
+			}
+			if key == "RECYCLER" && d.IsDir() && sidName(n) {
+				found = true
+			}
+		case ".Trash":
+			if d.IsDir() && digits(n) {
+				uids = append(uids, n)
+			}
+		}
+		return !found
+	})
+	if found {
+		return true
+	}
+	for i, u := range uids {
+		if i >= 8 {
+			break
+		}
+		_ = fsys.ReadDir(name+"/"+u, func(d fs.DirEntry) bool {
+			if l := lowerASCII(d.Name()); l == "files" || l == "info" {
+				found = true
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// sidName: S-1-5-<números e hífens> (o identificador de segurança do Windows que dá nome à pasta de cada usuário).
+func sidName(n string) bool {
+	const p = "S-1-5-"
+	if len(n) <= len(p) || n[:len(p)] != p {
+		return false
+	}
+	for i := len(p); i < len(n); i++ {
+		if (n[i] < '0' || n[i] > '9') && n[i] != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func fail(e Entry, err error) Entry {
 	if errors.Is(err, fs.ErrPermission) {
 		e.State = StateNoPerm
+		e.PermKind = permKind(err)
 	} else {
 		e.State = StateError
 	}
@@ -225,6 +346,9 @@ func walk(ctx context.Context, fsys Tree, root string, rootDev uint64, rootKnown
 			if errors.Is(err, fs.ErrPermission) {
 				e.Unreadable++
 				e.State = StateNoPerm
+				if e.PermKind == "" {
+					e.PermKind = permKind(err)
+				}
 			} else {
 				e.State = StateError
 				e.Err = textsafe.Line(err.Error())

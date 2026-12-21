@@ -31,7 +31,10 @@ func scan(t *testing.T, src any, o Options) []Entry {
 	if err != nil {
 		t.Fatalf("ScanRoot: %v", err)
 	}
-	return got
+	if got.Incomplete {
+		t.Fatalf("ScanRoot incompleto: %s", got.Err)
+	}
+	return got.Entries
 }
 
 func byName(es []Entry, n string) *Entry {

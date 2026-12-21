@@ -57,7 +57,11 @@ func listMac(ctx context.Context, d Deps) ([]Volume, error) {
 				out = append(out, Volume{Device: "/dev/" + id, Mounted: true, Refusal: RefUnknown, Detail: "diskutil info ilegível: " + textsafe.Line(err.Error())})
 				continue
 			}
-			out = append(out, macVolume(d, info, sysDisks, disk))
+			vol := macVolume(d, info, sysDisks, disk)
+			if vol.Eligible && isServiceContent(leaf.str("Content")) {
+				vol.refuse(RefPartition, "partição de serviço (EFI, Recovery ou reservada)")
+			}
+			out = append(out, vol)
 		}
 	}
 	return out, nil
@@ -177,11 +181,19 @@ func macVolume(d Deps, info Dict, sysDisks map[string]bool, container Dict) Volu
 		v.refuse(RefNetwork, "não é um dispositivo local")
 	case isTrue(info, "Internal"):
 		v.refuse(RefInternal, "disco interno")
+	case isServiceContent(info.str("Content")):
+		v.refuse(RefPartition, "partição de serviço (EFI, Recovery ou reservada)")
+	case isDiskImage(info, v.Bus) && !d.allowImages:
+		v.refuse(RefImage, "imagem de disco montada (.dmg, disco de simulador...): não é um disco externo de verdade")
 	default:
 		internal, hasInternal := info.boolean("Internal")
 		ext, hasExt := info.boolean("RemovableMediaOrExternalDevice")
 		if !hasInternal || internal || !hasExt || !ext {
 			v.refuse(RefUnknown, "não deu para provar que o disco é externo")
+			break
+		}
+		if !validUUID(v.UUID) {
+			v.refuse(RefIdentity, "o volume não tem UUID: sem ele não dá para provar que é o mesmo volume")
 			break
 		}
 		id, err := d.deviceNodeID(node)
@@ -194,6 +206,21 @@ func macVolume(d Deps, info Dict, sysDisks map[string]bool, container Dict) Volu
 	}
 	return v
 }
+
+// isDiskImage: imagem de disco anexada (.dmg, runtime do simulador do iOS...): aparece como "externa" para o diskutil mas
+// não é um disco físico que o usuário possa ter ligado. Recusada por padrão.
+func isDiskImage(info Dict, bus string) bool {
+	return strings.EqualFold(strings.TrimSpace(bus), "Disk Image") || strings.EqualFold(info.str("VirtualOrPhysical"), "Virtual")
+}
+
+// serviceContent são os tipos de partição que nunca guardam dados do usuário (EFI, boot, recovery, reservada).
+var serviceContent = map[string]bool{
+	"efi": true, "apple_boot": true, "apple_apfs_recovery": true, "apple_apfs_isc": true, "apple_recovery": true, "microsoft reserved": true,
+	"c12a7328-f81f-11d2-ba4b-00a0c93ec93b": true, "de94bba4-06d1-4d40-a16a-bfd50179d6ac": true,
+	"426f6f74-0000-11aa-aa11-00306543ecc1": true, "e3c9e316-0b5c-4db8-817d-f92df00215ae": true,
+}
+
+func isServiceContent(c string) bool { return serviceContent[strings.ToLower(strings.TrimSpace(c))] }
 
 func isTrue(d Dict, k string) bool { v, _ := d.boolean(k); return v }
 
@@ -212,3 +239,6 @@ func (d Deps) deviceNodeID(path string) (uint64, error) {
 	}
 	return statRdev(path)
 }
+
+// validUUID: não vazio e não só zeros (o UUID nulo que alguns volumes devolvem não identifica nada).
+func validUUID(u string) bool { return strings.Trim(strings.TrimSpace(u), "0-") != "" }

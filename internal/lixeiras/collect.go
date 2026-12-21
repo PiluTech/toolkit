@@ -11,13 +11,17 @@ const (
 	NoteNTFSMac       = "ntfs-mac-somente-leitura"
 	NoteReadOnly      = "somente-leitura"
 	NoteNoPermMac     = "sem-permissao-mac"
-	NoteNoPerm        = "sem-permissao"
+	NoteNoPerm        = "sem-permissao"          // EACCES: dono ou modo da pasta
+	NoteNoPermOp      = "sem-permissao-operacao" // EPERM fora do macOS: atributo imutável, ACL ou proteção do sistema
+	NoteTrashesNoRead = "trashes-sem-leitura"    // pasta sem bit de leitura (.Trashes do Finder, 1333)
 	NoteTruncated     = "truncado"
 	NoteNone          = "nada"
 	NoteOpenFailed    = "nao-abriu"
 	NoteIdentityLost  = "identidade"
 	NoteHasOtherDev   = "outro-ponto"
 	NoteHasNotFollows = "links"
+	NoteIncomplete    = "lista-incompleta"
+	NoteTimeout       = "tempo-esgotado"
 )
 
 // Collect lista os volumes e, dos candidatos, lê a raiz. SÓ LEITURA: nada é montado, apagado, ejetado nem elevado.
@@ -33,7 +37,7 @@ func Collect(ctx context.Context, goos string, d Deps, onlyMount string, lim Lim
 		}
 		vr := VolumeReport{Volume: v, Entries: []Entry{}}
 		if v.Eligible {
-			scanVolume(ctx, goos, &vr, lim)
+			scanVolume(ctx, goos, d, &vr, lim)
 		} else if !v.Mounted {
 			vr.Notes = append(vr.Notes, Note{Code: "nao-montado"})
 		}
@@ -43,9 +47,32 @@ func Collect(ctx context.Context, goos string, d Deps, onlyMount string, lim Lim
 	return r
 }
 
-func scanVolume(ctx context.Context, goos string, vr *VolumeReport, lim Limits) {
+// scanVolume lê UM volume candidato com tempo máximo. A leitura (abrir, conferir identidade, listar a raiz) roda num
+// goroutine: uma chamada de sistema presa num volume travado não obedece ao contexto, então o prazo é esperado aqui e o
+// goroutine é abandonado (ele fecha a raiz quando o sistema devolver). Estourou o prazo = lista incompleta, nada apagável.
+func scanVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim Limits) {
+	ctx, cancel := context.WithTimeout(ctx, lim.volumeTimeout())
+	defer cancel()
+	work := VolumeReport{Volume: vr.Volume, Entries: []Entry{}} // cópia própria: o goroutine abandonado não toca em vr
+	done := make(chan VolumeReport, 1)
+	go func() {
+		w := work
+		readVolume(ctx, goos, d, &w, lim)
+		done <- w
+	}()
+	select {
+	case w := <-done:
+		*vr = w
+	case <-ctx.Done():
+		vr.Incomplete = true
+		vr.Err = errText(ctx.Err())
+		vr.Notes = append(vr.Notes, Note{Code: NoteTimeout})
+	}
+}
+
+func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim Limits) {
 	v := &vr.Volume
-	root, err := OpenVolume(*v)
+	root, err := OpenVolume(ctx, goos, d, *v)
 	if err != nil {
 		code, refusal := NoteOpenFailed, RefOpen
 		if errors.Is(err, ErrIdentity) {
@@ -68,28 +95,35 @@ func scanVolume(ctx context.Context, goos string, vr *VolumeReport, lim Limits) 
 	case v.ReadOnly:
 		vr.Notes = append(vr.Notes, Note{Code: NoteReadOnly})
 	}
-	es, err := ScanRoot(ctx, NewRootTree(root), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim})
-	if err != nil {
-		vr.Err = errText(err)
+	scan := ScanRoot
+	if d.scanRoot != nil {
+		scan = d.scanRoot
 	}
-	vr.Entries = append(vr.Entries, es...)
-	if len(vr.Entries) == 0 && err == nil {
+	rs, err := scan(ctx, NewRootTree(root), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim})
+	vr.Entries = append(vr.Entries, rs.Entries...)
+	if err != nil { // contexto cancelado ou prazo: o que veio é parcial
+		rs.Incomplete = true
+		rs.Err = errText(err)
+		for i := range vr.Entries {
+			e := &vr.Entries[i]
+			e.Deletable, e.DefaultMarked, e.Why = false, false, WhyIncomplete
+		}
+	}
+	if rs.Incomplete {
+		vr.Incomplete = true
+		vr.Err = rs.Err
+		vr.Notes = append(vr.Notes, Note{Code: NoteIncomplete})
+	}
+	if len(vr.Entries) == 0 && !vr.Incomplete {
 		vr.Notes = append(vr.Notes, Note{Code: NoteNone})
 	}
-	var noPerm, trunc, links, other bool
+	var trunc, links, other bool
 	for _, e := range vr.Entries {
-		noPerm = noPerm || e.State == StateNoPerm
 		trunc = trunc || e.Truncated
 		links = links || e.NotFollowed > 0
 		other = other || e.OtherDevice > 0
 	}
-	if noPerm {
-		code := NoteNoPerm
-		if goos == "darwin" {
-			code = NoteNoPermMac
-		}
-		vr.Notes = append(vr.Notes, Note{Code: code})
-	}
+	vr.Notes = append(vr.Notes, permNotes(goos, vr.Entries)...)
 	if trunc {
 		vr.Notes = append(vr.Notes, Note{Code: NoteTruncated})
 	}
@@ -99,4 +133,38 @@ func scanVolume(ctx context.Context, goos string, vr *VolumeReport, lim Limits) 
 	if other {
 		vr.Notes = append(vr.Notes, Note{Code: NoteHasOtherDev})
 	}
+}
+
+// permNotes dá uma nota VERDADEIRA para cada tipo de negação de permissão que apareceu: EPERM (privacidade do macOS, ou
+// proteção do sistema fora dele), EACCES (dono/modo da pasta) e a pasta sem bit de leitura (o .Trashes do Finder).
+func permNotes(goos string, es []Entry) []Note {
+	var priv, mode, noRead bool
+	for _, e := range es {
+		if e.State != StateNoPerm {
+			continue
+		}
+		switch {
+		case e.NoRead && e.PermKind == PermMode:
+			noRead = true
+		case e.PermKind == PermPrivacy:
+			priv = true
+		default:
+			mode = true
+		}
+	}
+	var out []Note
+	if priv {
+		code := NoteNoPermOp
+		if goos == "darwin" {
+			code = NoteNoPermMac
+		}
+		out = append(out, Note{Code: code})
+	}
+	if mode {
+		out = append(out, Note{Code: NoteNoPerm})
+	}
+	if noRead {
+		out = append(out, Note{Code: NoteTrashesNoRead})
+	}
+	return out
 }

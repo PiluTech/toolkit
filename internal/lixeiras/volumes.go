@@ -21,6 +21,9 @@ type Deps struct {
 	// (nil = os.Stat; só macOS).
 	DeviceNodeID func(path string) (uint64, error)
 	Now          func() time.Time
+
+	allowImages bool
+	scanRoot    func(ctx context.Context, t Tree, o Options) (RootScan, error)
 }
 
 func (d Deps) readFile(p string) ([]byte, error) {

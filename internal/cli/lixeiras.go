@@ -55,10 +55,11 @@ type lixeirasFlags struct {
 func newLixeirasCmd(deps Deps) *cobra.Command {
 	var f lixeirasFlags
 	c := &cobra.Command{
-		Use:   lixeirasCommand,
-		Short: msg.LixeirasShort,
-		Long:  msg.LixeirasLong,
-		Args:  cobra.NoArgs,
+		Use:    lixeirasCommand,
+		Hidden: true, // fica fora do --help até o PR 3 (aba da TUI): só sai release com apagar e TUI prontos
+		Short:  msg.LixeirasShort,
+		Long:   msg.LixeirasLong,
+		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runLixeiras(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), deps, f)
 		},

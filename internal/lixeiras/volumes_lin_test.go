@@ -125,7 +125,7 @@ func TestLinuxLsblkAntigo(t *testing.T) {
  {"name":"sda","path":"/dev/sda","maj:min":"8:0","rm":"0","ro":"0","type":"disk","tran":"sata","fstype":null,"mountpoint":null,"children":[
    {"name":"sda1","path":"/dev/sda1","maj:min":"8:1","rm":"0","ro":"0","type":"part","fstype":"ext4","mountpoint":"/"}]},
  {"name":"sdb","path":"/dev/sdb","maj:min":"8:16","rm":"1","ro":"0","type":"disk","tran":null,"fstype":null,"mountpoint":null,"children":[
-   {"name":"sdb1","path":"/dev/sdb1","maj:min":"8:17","rm":"1","ro":"0","type":"part","fstype":"vfat","label":"PEN","mountpoint":"/mnt/pen"}]}]}`
+   {"name":"sdb1","path":"/dev/sdb1","maj:min":"8:17","rm":"1","ro":"0","type":"part","fstype":"vfat","label":"PEN","uuid":"AB12-CD34","mountpoint":"/mnt/pen"}]}]}`
 	mi := "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 8:17 / /mnt/pen rw - vfat /dev/sdb1 rw\n"
 	vols, _ := linVols(linRunner(t, js), mi, nil)
 	if len(vols) != 1 || !vols[0].Eligible || vols[0].Mount != "/mnt/pen" || vols[0].FS != "vfat" {

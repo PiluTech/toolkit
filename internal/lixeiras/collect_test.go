@@ -145,7 +145,7 @@ func TestCollectSomenteLeituraDoMountNaoApaga(t *testing.T) {
 	}
 }
 
-func TestCollectSemPermissaoNoMacExplica(t *testing.T) {
+func TestCollectSemPermissaoEACCESExplicaDonoEModo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root lê tudo")
 	}
@@ -158,8 +158,9 @@ func TestCollectSemPermissaoNoMacExplica(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
 	_, deps := macWith(t, dir, nil, dev)
 	vr := Collect(context.Background(), "darwin", deps, "", Limits{}).Volumes[0]
-	if !hasNote(vr, NoteNoPermMac) {
-		t.Errorf("sem a nota de permissão do macOS: %+v", vr.Notes)
+	// chmod 0 é EACCES (dono/modo), não a privacidade do macOS (EPERM): a nota tem de dizer a verdade
+	if !hasNote(vr, NoteNoPerm) || hasNote(vr, NoteNoPermMac) {
+		t.Errorf("nota de permissão errada para EACCES: %+v", vr.Notes)
 	}
 	if e := byName(vr.Entries, ".Trashes"); e == nil || e.State != StateNoPerm || e.Deletable {
 		t.Errorf(".Trashes = %+v", e)

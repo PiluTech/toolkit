@@ -67,7 +67,7 @@ func macInfo(over Dict) Dict {
 		"DeviceIdentifier": "disk5s1", "DeviceNode": "/dev/disk5s1", "ParentWholeDisk": "disk5", "MountPoint": "/Volumes/SSD",
 		"VolumeName": "SSD", "FilesystemType": "exfat", "FilesystemName": "ExFAT", "VolumeUUID": "11111111-0000-0000-0000-000000000000",
 		"Internal": false, "RemovableMediaOrExternalDevice": true, "SystemImage": false, "OSInternalMedia": false,
-		"WritableVolume": true, "BusProtocol": "USB",
+		"WritableVolume": true, "BusProtocol": "USB", "Content": "Windows_NTFS",
 	}
 	for k, v := range over {
 		d[k] = v
@@ -114,8 +114,13 @@ func TestMacImagemRealExFAT(t *testing.T) {
 	f := exectest.New(t)
 	f.On("/usr/sbin/diskutil info -plist /", exectest.Exit(0, string(fixture(t, "mac/info_root.xml"))))
 	f.On("/usr/sbin/diskutil list -plist external", exectest.Exit(0, string(fixture(t, "mac/list_external_img.xml"))))
-	f.On("/usr/sbin/diskutil info -plist disk4s1", exectest.Exit(0, string(fixture(t, "mac/info_img_exfat.xml"))))
+	f.On("/usr/sbin/diskutil info -plist disk4s1", exectest.Exit(0, withUUID(string(fixture(t, "mac/info_img_exfat.xml")))))
+	// imagem de disco é recusada por padrão; só o teste (campo não exportado) liga a exceção para provar o resto da leitura
 	vols, skipped := macVols(t, f, devOK)
+	if len(vols) != 1 || len(skipped) != 0 || vols[0].Eligible || vols[0].Refusal != RefImage {
+		t.Fatalf("imagem montada tem de ser recusada por padrão: vols=%+v skipped=%v", vols, skipped)
+	}
+	vols, skipped = ListVolumes(context.Background(), "darwin", Deps{Runner: f, DeviceNodeID: devOK, allowImages: true})
 	if len(vols) != 1 || len(skipped) != 0 {
 		t.Fatalf("vols=%+v skipped=%v", vols, skipped)
 	}
@@ -221,8 +226,14 @@ func TestMacAPFSReal(t *testing.T) {
 	f := exectest.New(t)
 	f.On("/usr/sbin/diskutil info -plist /", exectest.Exit(0, string(fixture(t, "mac/info_root.xml"))))
 	f.On("/usr/sbin/diskutil list -plist external", exectest.Exit(0, string(fixture(t, "mac/list_external_apfs.xml"))))
-	f.On("/usr/sbin/diskutil info -plist disk7s1", exectest.Exit(0, string(fixture(t, "mac/info_apfs.xml"))))
-	vols, _ := macVols(t, f, devOK)
+	// o fixture real do APFS de imagem traz UUID nulo (só zeros): sem UUID não há identidade. Aqui ele ganha um UUID para o
+	// resto do caminho ser provado; a imagem só entra com a exceção de teste.
+	apfs := withUUID(string(fixture(t, "mac/info_apfs.xml")))
+	f.On("/usr/sbin/diskutil info -plist disk7s1", exectest.Exit(0, apfs))
+	if v, _ := macVols(t, f, devOK); len(v) != 1 || v[0].Eligible {
+		t.Errorf("imagem/UUID nulo: %+v", v)
+	}
+	vols, _ := ListVolumes(context.Background(), "darwin", Deps{Runner: f, DeviceNodeID: devOK, allowImages: true})
 	if len(vols) != 1 || !vols[0].Eligible || vols[0].FS != "apfs" || vols[0].Disk != "disk6" || vols[0].Mount != "/Volumes/TKAPFS" || !vols[0].CaseFold {
 		t.Errorf("vols = %+v", vols)
 	}
@@ -238,4 +249,10 @@ func TestMacRaizRealNuncaCandidata(t *testing.T) {
 	if v.Eligible || v.Refusal == RefNone {
 		t.Errorf("o volume do sistema virou candidato: %+v", v)
 	}
+}
+
+// withUUID troca o VolumeUUID nulo dos fixtures (anonimizados, só zeros) por um UUID de verdade: sem UUID não há identidade
+// (item 2 da revisão), e o resto do caminho precisa ser provado.
+func withUUID(plist string) string {
+	return strings.Replace(plist, "<key>VolumeUUID</key>\n\t<string>00000000-0000-0000-0000-000000000000</string>", "<key>VolumeUUID</key>\n\t<string>7A7A7A7A-0000-4000-8000-000000000007</string>", 1)
 }

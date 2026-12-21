@@ -35,17 +35,24 @@ func attachImage(t *testing.T, size, fs string) (mount string) {
 	if err := os.Mkdir(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// o desanexar é registrado ANTES de ler a saída do attach: se o plist vier ilegível o teste falha, mas a imagem criada aqui
+	// não fica anexada. Sem o disco inteiro ainda, desanexa pelo ponto de montagem (que é desta imagem).
+	var whole string
+	t.Cleanup(func() {
+		target := whole
+		if target == "" {
+			target = mount
+		}
+		// só o disco desta imagem; -force porque o teste pode ter deixado arquivo aberto
+		if o, err := exec.CommandContext(context.Background(), "/usr/bin/hdiutil", "detach", "-force", target).CombinedOutput(); err != nil && !strings.Contains(string(o), "No such file") {
+			t.Errorf("não consegui desanexar %s: %v %s", target, err, o)
+		}
+	})
 	out, err := exec.CommandContext(context.Background(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-plist", "-mountpoint", mount, img).Output()
 	if err != nil {
 		t.Fatalf("hdiutil attach falhou: %v", err)
 	}
-	whole := wholeDiskFromAttach(t, out)
-	t.Cleanup(func() {
-		// só o disco desta imagem; -force porque o teste pode ter deixado arquivo aberto
-		if o, err := exec.CommandContext(context.Background(), "/usr/bin/hdiutil", "detach", "-force", whole).CombinedOutput(); err != nil {
-			t.Errorf("não consegui desanexar %s: %v %s", whole, err, o)
-		}
-	})
+	whole = wholeDiskFromAttach(t, out)
 	return mount
 }
 
@@ -94,7 +101,19 @@ func TestVolumeVirtualReal(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			deps := Deps{Runner: toolexec.OSRunner{}}
+			// a imagem de disco é recusada em produção (RefImage); só o teste, por este campo não exportado, liga a exceção para provar
+			// a leitura num volume virtual. Nenhuma flag nem variável de ambiente do binário faz isso.
+			deps := Deps{Runner: toolexec.OSRunner{}, allowImages: true}
+			if all, _ := ListVolumes(ctx, "darwin", Deps{Runner: toolexec.OSRunner{}}); func() bool {
+				for _, v := range all {
+					if v.Mount == mount {
+						return v.Eligible || v.Refusal != RefImage
+					}
+				}
+				return true
+			}() {
+				t.Errorf("a imagem montada em %s tinha de ser recusada por padrão (RefImage)", mount)
+			}
 
 			// o volume do sistema nunca é candidato, nem pedindo pelo caminho
 			if r := Collect(ctx, "darwin", deps, "/", Limits{}); len(r.Volumes) != 0 {
