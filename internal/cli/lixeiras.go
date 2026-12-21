@@ -27,6 +27,17 @@ type LixDeps struct {
 	Collect func(ctx context.Context, goos string, d lixeiras.Deps, onlyMount string, lim lixeiras.Limits) *lixeiras.Report
 	Limits  lixeiras.Limits
 	Now     func() time.Time
+	// Prepare abre o volume e lê o plano de novo (nil = lixeiras.Prepare). Os testes da CLI injetam um falso: o apagar de
+	// verdade só roda sobre volumes que o próprio teste criou.
+	Prepare func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, include map[string]bool) (LixPrepared, error)
+}
+
+// LixPrepared é o que a CLI usa de um volume preparado (lixeiras.Prepared).
+type LixPrepared interface {
+	Items() []lixeiras.Entry
+	Rescan(ctx context.Context) (bool, error)
+	Execute(ctx context.Context) *lixeiras.Result
+	Close()
 }
 
 // lixeirasTimeout é o prazo da leitura (CLI e, no PR 3, a TUI).
@@ -64,6 +75,7 @@ func newLixeirasCmd(deps Deps) *cobra.Command {
 			return runLixeiras(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), deps, f)
 		},
 	}
+	c.AddCommand(newLimparCmd(deps))
 	c.Flags().BoolVar(&f.json, "json", false, msg.FlagLixeirasJSON)
 	c.Flags().StringVar(&f.volume, "volume", "", msg.FlagLixeirasVolume)
 	return c

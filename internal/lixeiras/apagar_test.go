@@ -170,7 +170,7 @@ func TestApagarPastaDeTopoTrocadaPorLinkNaoSegue(t *testing.T) {
 	check := f.sentinels(t)
 	f.put(t, "$RECYCLE.BIN/S-1/$I1", "i")
 	p := f.prepare(t)
-	f.deps.beforeOpen = func(parent *os.Root, name string) {
+	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "$RECYCLE.BIN" {
 			return
 		}
@@ -256,7 +256,7 @@ func TestApagarSubpastaTrocadaPorLinkInternoNaoSegue(t *testing.T) {
 	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
 	f.put(t, "$RECYCLE.BIN/S-1/keep/protegido", "p")
 	p := f.prepare(t)
-	f.deps.beforeOpen = func(parent *os.Root, name string) {
+	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "a" {
 			return
 		}

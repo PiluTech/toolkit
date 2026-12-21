@@ -322,7 +322,7 @@ func (d Deps) rm(r *os.Root, name string) error {
 // serial e o mesmo UUID, não vazio).
 func (p *Prepared) recheck(ctx context.Context) error {
 	if err := checkIdentity(p.root, p.Volume); err != nil {
-		return fmt.Errorf("%w: %v", ErrIdentity, err)
+		return fmt.Errorf("%w: %w", ErrIdentity, err)
 	}
 	return p.deps.confirmIdentity(ctx, p.goos, p.Volume)
 }
