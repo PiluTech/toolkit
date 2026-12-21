@@ -32,8 +32,9 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 
 "Nunca apagar" é propriedade da **classificação** (`Spec.Deletable=false`), não da tela: o apagar do PR 2 recusa por ela.
 **Nomes ambíguos** (`RECYCLER`, `RECYCLED`, `.Trash`): são nomes que uma pessoa também pode dar a uma pasta comum. Só vêm marcadas com
-**evidência no conteúdo**: `RECYCLER` com uma pasta `S-1-5-*` (SID) ou `desktop.ini`/`INFO2`/`$I*`/`$R*`; `RECYCLED` com
-`desktop.ini`/`INFO2`/`$I*`/`$R*`; `.Trash` com uma pasta de uid (só dígitos) que tenha `files` ou `info`. Sem prova ficam
+**evidência no conteúdo**: `RECYCLER` com uma pasta `S-1-5-*` (SID), `INFO2` ou um item `$I`/`$R` + **exatamente 6
+letras/números** (+ extensão opcional: `$I0AB12Z.txt`; `$Receitas.docx` e `$resumo.txt` NÃO provam nada); `RECYCLED` com `INFO2` ou
+esse mesmo item. `desktop.ini` sozinho não prova nada (qualquer pasta tem um); `.Trash` com uma pasta de uid (só dígitos) que tenha `files` ou `info`. Sem prova ficam
 **desmarcadas** (`Evidence=false`, `why="sem-prova"`) e a tela diz "nome igual ao de uma lixeira, sem prova no conteúdo".
 `$RECYCLE.BIN` e `.Trashes` seguem marcadas (nome específico demais para ser pasta de usuário).
 
@@ -46,6 +47,14 @@ Só volume **externo/removível**, provado pelo sistema. Entre os volumes que o 
 disco físico** do sistema (inclusive o macOS iniciado de um SSD externo: o disco do sistema vem de onde `/` está, nunca da etiqueta
 "interno/externo"); rede e dispositivo que não é local; disco interno; imagem do sistema; não montado; e tudo que não deu para provar.
 Se o disco do sistema não puder ser identificado, **nenhum** volume é candidato.
+
+**Disco descartado em silêncio não existe**: o que o filtro joga fora entra em "não lido" com o motivo (Linux: disco que não é USB
+nem removível e não é o do sistema, como NVMe/SATA num gabinete USB4/Thunderbolt; macOS: partição com `DeviceIdentifier`
+inválido). Assim o texto "nenhum SSD externo" nunca é falso.
+
+**Entrada que nunca vem marcada nem apagável por inteiro**: link ou tipo errado no lugar da pasta, outro ponto de montagem, falha
+no `Lstat` e leitura cortada por `MaxItems`/`MaxDepth` (`why="leitura-cortada"`). `DefaultMarked` nasce `false` e só a decisão
+final o liga.
 
 | SO | Como lista (só leitura) | Prova de "externo" |
 |---|---|---|
@@ -112,7 +121,7 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
   macOS: Ajustes do Sistema › Privacidade e Segurança › "Volumes removíveis" e, se continuar, "Acesso Total ao Disco" para o Terminal (fora
   do macOS, a nota fala de atributo imutável/ACL). `EACCES` é dono ou modo da pasta (outro usuário, administrador) e a nota **não**
   fala de privacidade. O **`.Trashes` do Finder** (modo 1333, sem leitura) é caso comum: o tamanho não dá para ler, e a nota diz por quê
-  (cada usuário lê só `.Trashes/<uid>`). O toolkit **nunca eleva sozinho** (sem `sudo`, sem UAC). Notas em pt/en/es.
+  (ninguém tem leitura; só o root lê, e o toolkit nunca eleva sozinho). O toolkit **nunca eleva sozinho** (sem `sudo`, sem UAC). Notas em pt/en/es.
 
 ## Uso
 

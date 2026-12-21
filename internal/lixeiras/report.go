@@ -154,6 +154,8 @@ func whyText(why string, l diagfmt.Lang) string {
 		return T("há links ou itens especiais dentro: não dá para apagar a pasta por inteiro", "there are links or special items inside: the folder cannot be deleted as a whole", "hay enlaces o elementos especiales dentro: no se puede borrar la carpeta entera")
 	case WhyIncomplete:
 		return T("a leitura da raiz não terminou: nada é apagável", "reading the root did not finish: nothing can be deleted", "la lectura de la raíz no terminó: no se puede borrar nada")
+	case WhyTruncated:
+		return T("a leitura foi cortada pelo limite: o que há dentro não foi visto por inteiro, não dá para apagar", "reading hit the limit: what is inside was not seen in full, cannot be deleted", "la lectura llegó al límite: lo que hay dentro no se vio por completo, no se puede borrar")
 	case WhyReadOnly:
 		return T("volume somente leitura: não dá para apagar", "read-only volume: cannot be deleted", "volumen de solo lectura: no se puede borrar")
 	case WhyNoEvidence:
@@ -254,9 +256,9 @@ func noteText(code string, l diagfmt.Lang) string {
 			"The system denied reading some folder by owner or mode (EACCES: maybe another user's or the administrator's). The toolkit never elevates on its own: open an administrator/root terminal to read it. It is not macOS privacy protection.",
 			"El sistema negó la lectura de alguna carpeta por dueño o modo (EACCES: quizá de otro usuario o del administrador). El toolkit nunca eleva por su cuenta: abra un terminal de administrador/root para leerla. No es la protección de privacidad de macOS.")
 	case NoteTrashesNoRead:
-		return T("O Finder cria o .Trashes com modo 1333 (sem leitura para ninguém além do dono): é o caso comum, e por isso o toolkit não consegue ler o tamanho. Cada usuário tem uma subpasta (.Trashes/<uid>) que só ele lê; nada foi apagado.",
-			"Finder creates .Trashes with mode 1333 (no read access except for the owner): that is the common case, so the toolkit cannot read its size. Each user has a subfolder (.Trashes/<uid>) only they can read; nothing was deleted.",
-			"Finder crea .Trashes con modo 1333 (sin lectura salvo para el dueño): es el caso común y por eso el toolkit no puede leer el tamaño. Cada usuario tiene una subcarpeta (.Trashes/<uid>) que solo él lee; no se borró nada.")
+		return T("O Finder cria o .Trashes com modo 1333: ninguém tem leitura (só o root lê), e por isso o toolkit não consegue ler o tamanho. É o caso comum. Cada usuário tem uma subpasta (.Trashes/<uid>), que o toolkit só lê se rodar como root; nada foi apagado.",
+			"Finder creates .Trashes with mode 1333: nobody has read access (only root can read it), so the toolkit cannot read its size. That is the common case. Each user has a subfolder (.Trashes/<uid>), which the toolkit reads only when run as root; nothing was deleted.",
+			"Finder crea .Trashes con modo 1333: nadie tiene lectura (solo root lee), y por eso el toolkit no puede leer el tamaño. Es el caso común. Cada usuario tiene una subcarpeta (.Trashes/<uid>), que el toolkit solo lee si se ejecuta como root; no se borró nada.")
 	case NoteIncomplete:
 		return T("A leitura da raiz NÃO terminou (erro ou limite): esta lista está incompleta e nada nela é apagável. Não quer dizer que não há outras lixeiras.",
 			"Reading the root did NOT finish (error or limit): this list is incomplete and nothing in it can be deleted. It does not mean there are no other trash folders.",

@@ -102,7 +102,8 @@ const (
 	WhyIncomplete  = "lista-incompleta" // a leitura da raiz não terminou: nada é apagável
 	WhyNoEvidence  = "sem-prova"        // nome igual ao de uma lixeira, sem prova no conteúdo
 	WhyReadOnly    = "somente-leitura"
-	WhyState       = "nao-lida" // a pasta não foi lida por inteiro (permissão, erro, ignorada)
+	WhyTruncated   = "leitura-cortada" // a leitura bateu em MaxItems ou MaxDepth: o que há dentro não foi visto por inteiro
+	WhyState       = "nao-lida"        // a pasta não foi lida por inteiro (permissão, erro, ignorada)
 
 	PermPrivacy = "privacidade" // EPERM
 	PermMode    = "modo"        // EACCES

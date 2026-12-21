@@ -3,6 +3,7 @@ package lixeiras
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/PiluTech/toolkit/internal/textsafe"
@@ -13,32 +14,34 @@ const diskutil = "/usr/sbin/diskutil"
 // listMac lista os discos EXTERNOS pelo diskutil (`diskutil list -plist external`: inclui imagens de disco anexadas pelo
 // usuário) e, de cada partição montada, lê `diskutil info -plist`. O disco do sistema vem de `diskutil info -plist /`: se
 // isso falhar, nada é candidato (não dá para provar que o volume não é do sistema).
-func listMac(ctx context.Context, d Deps) ([]Volume, error) {
+func listMac(ctx context.Context, d Deps) ([]Volume, []string, error) {
 	rootRaw, err := d.run(ctx, diskutil, "info", "-plist", "/")
 	if err != nil {
-		return nil, errors.New("não deu para identificar o disco do sistema (diskutil info /): " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("não deu para identificar o disco do sistema (diskutil info /): " + textsafe.Line(err.Error()))
 	}
 	root, err := ParsePlist(rootRaw)
 	if err != nil {
-		return nil, errors.New("diskutil info /: " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("diskutil info /: " + textsafe.Line(err.Error()))
 	}
 	sysDisks := macPhysicalDisks(root, nil)
 	if len(sysDisks) == 0 {
-		return nil, errors.New("não deu para identificar o disco físico do sistema")
+		return nil, nil, errors.New("não deu para identificar o disco físico do sistema")
 	}
 	listRaw, err := d.run(ctx, diskutil, "list", "-plist", "external")
 	if err != nil {
-		return nil, errors.New("diskutil list external: " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("diskutil list external: " + textsafe.Line(err.Error()))
 	}
 	list, err := ParsePlist(listRaw)
 	if err != nil {
-		return nil, errors.New("diskutil list external: " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("diskutil list external: " + textsafe.Line(err.Error()))
 	}
 	var out []Volume
+	var note []string
 	for _, disk := range list.list("AllDisksAndPartitions") {
 		for _, leaf := range macLeaves(disk) {
 			id := leaf.str("DeviceIdentifier")
 			if !validDiskID(id) {
+				note = append(note, fmt.Sprintf("partição com identificador de disco inválido (%q): não lida", textsafe.Line(id)))
 				continue
 			}
 			if leaf.str("MountPoint") == "" {
@@ -64,7 +67,7 @@ func listMac(ctx context.Context, d Deps) ([]Volume, error) {
 			out = append(out, vol)
 		}
 	}
-	return out, nil
+	return out, note, nil
 }
 
 // macLeaves devolve as partições comuns e os volumes APFS de um disco da lista.

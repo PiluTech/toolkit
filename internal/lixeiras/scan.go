@@ -150,7 +150,7 @@ func kindOf(fi fs.FileInfo) string {
 func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev uint64, rootKnown bool, o Options) (Entry, error) {
 	e := Entry{
 		Raw: name, Name: textsafe.Printable(name), Pattern: spec.Key,
-		Category: spec.Category, Origin: spec.Origin, DefaultMarked: spec.DefaultMarked,
+		Category: spec.Category, Origin: spec.Origin, // DefaultMarked nasce false: só decide() liga (retorno antecipado nunca sai marcado)
 	}
 	fi, err := fsys.Lstat(name)
 	if err != nil {
@@ -206,6 +206,8 @@ func decide(e *Entry, spec Spec, o Options) {
 		e.Deletable, e.Why = false, WhyOtherDevice
 	case e.NotFollowed > 0:
 		e.Deletable, e.Why = false, WhyLinks
+	case e.Truncated:
+		e.Deletable, e.Why = false, WhyTruncated // leitura cortada (MaxItems/MaxDepth): o que há dentro não foi visto por inteiro
 	}
 	e.DefaultMarked = spec.DefaultMarked && e.Deletable
 	if e.DefaultMarked && ambiguous[spec.Key] && !e.Evidence {
@@ -213,8 +215,9 @@ func decide(e *Entry, spec Spec, o Options) {
 	}
 }
 
-// trashEvidence procura, no conteúdo, a prova de que a pasta é mesmo uma lixeira: S-1-5-* (SID), desktop.ini/INFO2, $I/$R
-// (Windows) ou a pasta do uid com files/info (freedesktop). Lê só o primeiro nível (e um, para o uid), com teto.
+// trashEvidence procura, no conteúdo, a prova de que a pasta é mesmo uma lixeira: S-1-5-* (SID), INFO2, $I/$R + 6
+// alfanuméricos (+ extensão opcional, Windows) ou a pasta do uid com files/info (freedesktop). desktop.ini sozinho NÃO prova
+// nada (qualquer pasta de usuário tem um). Lê só o primeiro nível (e um, para o uid), com teto.
 func trashEvidence(fsys Tree, name, key string) bool {
 	found, seen := false, 0
 	var uids []string
@@ -225,7 +228,7 @@ func trashEvidence(fsys Tree, name, key string) bool {
 		n, low := d.Name(), lowerASCII(d.Name())
 		switch key {
 		case "RECYCLER", "RECYCLED":
-			if low == "desktop.ini" || low == "info2" || (len(n) > 2 && (low[:2] == "$i" || low[:2] == "$r")) {
+			if low == "info2" || recycleItem(n) {
 				found = true
 			}
 			if key == "RECYCLER" && d.IsDir() && sidName(n) {
@@ -256,6 +259,36 @@ func trashEvidence(fsys Tree, name, key string) bool {
 		}
 	}
 	return false
+}
+
+// recycleItem: $I ou $R + exatamente 6 letras/números + extensão opcional (".txt"): o nome que o Windows dá aos itens da
+// lixeira. "$Receitas.docx" (um arquivo de usuário) não casa.
+func recycleItem(n string) bool {
+	if len(n) < 8 || n[0] != '$' || (n[1]|0x20 != 'i' && n[1]|0x20 != 'r') {
+		return false
+	}
+	for i := 2; i < 8; i++ {
+		if !alnum(n[i]) {
+			return false
+		}
+	}
+	rest := n[8:]
+	if rest == "" {
+		return true
+	}
+	if rest[0] != '.' || len(rest) < 2 || len(rest) > 17 {
+		return false
+	}
+	for i := 1; i < len(rest); i++ {
+		if !alnum(rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func alnum(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // sidName: S-1-5-<números e hífens> (o identificador de segurança do Windows que dá nome à pasta de cada usuário).

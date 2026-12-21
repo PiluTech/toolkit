@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -112,20 +113,20 @@ var serviceParts = map[string]bool{
 // dataFS são os sistemas de arquivos de dados que o toolkit mostra quando não montados.
 var dataFS = map[string]bool{"ntfs": true, "exfat": true, "vfat": true, "ext2": true, "ext3": true, "ext4": true, "btrfs": true, "xfs": true, "f2fs": true, "hfsplus": true, "hfs": true, "udf": true}
 
-func listLinux(ctx context.Context, d Deps) ([]Volume, error) {
+func listLinux(ctx context.Context, d Deps) ([]Volume, []string, error) {
 	lsblk, err := d.Runner.LookPath("lsblk")
 	if err != nil {
-		return nil, errors.New("lsblk não encontrado: não dá para listar os discos")
+		return nil, nil, errors.New("lsblk não encontrado: não dá para listar os discos")
 	}
 	raw, err := d.run(ctx, lsblk, "-J", "-b", "-o", lsblkCols)
 	if err != nil {
-		return nil, errors.New("lsblk: " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("lsblk: " + textsafe.Line(err.Error()))
 	}
 	var doc struct {
 		Blockdevices []lsblkDev `json:"blockdevices"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, errors.New("lsblk: saída ilegível: " + textsafe.Line(err.Error()))
+		return nil, nil, errors.New("lsblk: saída ilegível: " + textsafe.Line(err.Error()))
 	}
 	sysFound := false
 	for _, b := range doc.Blockdevices {
@@ -137,13 +138,19 @@ func listLinux(ctx context.Context, d Deps) ([]Volume, error) {
 	mounts := parseMountinfo(string(mi))
 
 	var out []Volume
+	var note []string
 	for _, disk := range doc.Blockdevices {
 		if disk.Type != "disk" {
 			continue
 		}
 		usb := strings.EqualFold(disk.Tran, "usb")
 		if !usb && !bool(disk.RM) {
-			continue // disco interno: nem entra na lista (só se mostra o que é candidato a ser externo)
+			// Disco interno: não é candidato. Mas NVMe/SATA em gabinete USB4/Thunderbolt chega aqui com tran=nvme/sata e
+			// RM=0, então o descarte é dito (o do próprio sistema não: é o esperado). Assim "nenhum SSD externo" nunca é falso.
+			if !disk.holdsSystem() {
+				note = append(note, fmt.Sprintf("disco %s (barramento %s, não removível) não é USB nem removível: não lido (se for um SSD externo em gabinete USB4/Thunderbolt, ele não foi examinado)", textsafe.Line(disk.Name), textsafe.Line(strings.ToLower(disk.Tran))))
+			}
+			continue
 		}
 		for _, leaf := range linuxLeaves(disk) {
 			if leaf.FSType == "" || !dataFS[strings.ToLower(leaf.FSType)] {
@@ -190,7 +197,7 @@ func listLinux(ctx context.Context, d Deps) ([]Volume, error) {
 			out = append(out, v)
 		}
 	}
-	return out, nil
+	return out, note, nil
 }
 
 // linuxLeaves devolve o disco (se tiver sistema de arquivos direto) e todas as partições/filhos com sistema de arquivos.

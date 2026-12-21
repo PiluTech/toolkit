@@ -58,16 +58,18 @@ func (d Deps) run(ctx context.Context, name string, args ...string) ([]byte, err
 // volta em skipped: nunca vira "nenhum volume" em silêncio.
 func ListVolumes(ctx context.Context, goos string, d Deps) (vols []Volume, skipped []string) {
 	var err error
+	var note []string // discos descartados em silêncio pelo filtro: entram em "não lido", com o motivo
 	switch goos {
 	case "darwin":
-		vols, err = listMac(ctx, d)
+		vols, note, err = listMac(ctx, d)
 	case "linux":
-		vols, err = listLinux(ctx, d)
+		vols, note, err = listLinux(ctx, d)
 	case "windows":
 		vols, err = listWindows(ctx, d)
 	default:
 		return nil, []string{"sistema sem suporte: " + textsafe.Line(goos)}
 	}
+	skipped = append(skipped, note...)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			skipped = append(skipped, "tempo esgotado ou cancelado")
