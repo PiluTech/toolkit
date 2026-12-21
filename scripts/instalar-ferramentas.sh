@@ -84,7 +84,12 @@ name="golangci-lint-${VERSION}-${os}-${arch}.${ext}"
 fetch_checked "$name" "https://github.com/golangci/golangci-lint/releases/download/v${VERSION}/${name}"
 mkdir -p "$tmp/x"
 if [ "$ext" = zip ]; then
-  unzip -q "$tmp/$name" -d "$tmp/x"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$tmp/$name" -d "$tmp/x"
+  else
+    # o runner Windows do GitHub deixou de trazer o unzip no Git Bash
+    powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$tmp/$name")' -DestinationPath '$(cygpath -w "$tmp/x")' -Force"
+  fi
 else
   tar -xzf "$tmp/$name" -C "$tmp/x"
 fi
