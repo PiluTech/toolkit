@@ -60,6 +60,8 @@ type Deps struct {
 	Rede RedeDeps
 	// Otim são os pontos injetáveis do `toolkit otimizacao` e da seção Otimização da TUI.
 	Otim OtimDeps
+	// Lixeiras são os pontos injetáveis do `toolkit lixeiras` (zero = os volumes reais, só leitura).
+	Lixeiras LixDeps
 	// Priv são os pontos injetáveis do `toolkit privacidade` (zero = o Windows real e o backup na pasta de estado).
 	Priv PrivDeps
 	// Usb são os pontos injetáveis do `toolkit usb` (zero = o Windows real e o backup em C:\ProgramData\toolkit).

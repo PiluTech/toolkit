@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/PiluTech/toolkit/internal/diagfmt"
+	"github.com/PiluTech/toolkit/internal/lixeiras"
+	"github.com/PiluTech/toolkit/internal/msg"
+	"github.com/PiluTech/toolkit/internal/textsafe"
+)
+
+// lixeirasCommand é o nome do comando (um só lugar: o nome é provisório).
+const lixeirasCommand = "lixeiras"
+
+// LixDeps são os pontos injetáveis do `toolkit lixeiras` (zero = a máquina real, só leitura).
+type LixDeps struct {
+	// Deps troca o Runner e os leitores de sistema da listagem (zero = os do cli.Deps).
+	Deps lixeiras.Deps
+	// Collect lê os volumes (nil = lixeiras.Collect).
+	Collect func(ctx context.Context, goos string, d lixeiras.Deps, onlyMount string, lim lixeiras.Limits) *lixeiras.Report
+	Limits  lixeiras.Limits
+	Now     func() time.Time
+}
+
+// lixeirasTimeout é o prazo da leitura (CLI e, no PR 3, a TUI).
+const lixeirasTimeout = 5 * time.Minute
+
+func (d Deps) lixeirasCollect(ctx context.Context, onlyMount string) *lixeiras.Report {
+	ld := d.Lixeiras.Deps
+	if ld.Runner == nil {
+		ld.Runner = d.runner()
+	}
+	if ld.Now == nil {
+		ld.Now = d.Lixeiras.Now
+	}
+	collect := d.Lixeiras.Collect
+	if collect == nil {
+		collect = lixeiras.Collect
+	}
+	return collect(ctx, d.GOOS, ld, onlyMount, d.Lixeiras.Limits)
+}
+
+type lixeirasFlags struct {
+	json   bool
+	volume string
+}
+
+func newLixeirasCmd(deps Deps) *cobra.Command {
+	var f lixeirasFlags
+	c := &cobra.Command{
+		Use:   lixeirasCommand,
+		Short: msg.LixeirasShort,
+		Long:  msg.LixeirasLong,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runLixeiras(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), deps, f)
+		},
+	}
+	c.Flags().BoolVar(&f.json, "json", false, msg.FlagLixeirasJSON)
+	c.Flags().StringVar(&f.volume, "volume", "", msg.FlagLixeirasVolume)
+	return c
+}
+
+func runLixeiras(ctx context.Context, out, errOut io.Writer, deps Deps, f lixeirasFlags) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, lixeirasTimeout)
+	defer cancel()
+	lang := diagfmt.LangFromEnv(deps.UpdateCheck.env)
+	if !f.json {
+		_, _ = fmt.Fprintln(errOut, msg.LixeirasReading)
+	}
+	rep := deps.lixeirasCollect(ctx, f.volume)
+	if f.volume != "" && len(rep.Volumes) == 0 {
+		return fmt.Errorf(msg.LixeirasNoVolume, printable(f.volume))
+	}
+	if err := ctx.Err(); err != nil && errors.Is(err, context.DeadlineExceeded) {
+		return errors.New(diagfmt.T(lang, "tempo esgotado", "timed out", "tiempo agotado"))
+	}
+	if f.json {
+		b, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, jsonSafe(string(b)))
+		return err
+	}
+	_, err := fmt.Fprint(out, textsafe.Multiline(lixeiras.Text(rep, lang)))
+	return err
+}
