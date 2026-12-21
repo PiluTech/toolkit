@@ -15,3 +15,11 @@ func sysDevice(fi fs.FileInfo) (uint64, bool) {
 }
 
 func sysReparse(fs.FileInfo) bool { return false }
+
+// sysOwner devolve o dono (uid) de uma entrada.
+func sysOwner(fi fs.FileInfo) (int, bool) {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid), true
+	}
+	return 0, false
+}

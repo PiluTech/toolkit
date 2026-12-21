@@ -14,6 +14,7 @@ const (
 	NoteNoPerm        = "sem-permissao"          // EACCES: dono ou modo da pasta
 	NoteNoPermOp      = "sem-permissao-operacao" // EPERM fora do macOS: atributo imutável, ACL ou proteção do sistema
 	NoteTrashesNoRead = "trashes-sem-leitura"    // pasta sem bit de leitura (.Trashes do Finder, 1333)
+	NoteTrashesOwn    = "trashes-proprio"        // .Trashes (1333): só a subpasta do próprio usuário é lida e apagada
 	NoteTruncated     = "truncado"
 	NoteNone          = "nada"
 	NoteOpenFailed    = "nao-abriu"
@@ -99,7 +100,8 @@ func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim 
 	if d.scanRoot != nil {
 		scan = d.scanRoot
 	}
-	rs, err := scan(ctx, NewRootTree(root), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim})
+	uid, uidKnown := d.uid()
+	rs, err := scan(ctx, NewRootTreeAt(root, v.Mount), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim, GOOS: goos, UID: uid, UIDKnown: uidKnown})
 	vr.Entries = append(vr.Entries, rs.Entries...)
 	if err != nil { // contexto cancelado ou prazo: o que veio é parcial
 		rs.Incomplete = true
@@ -117,13 +119,17 @@ func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim 
 	if len(vr.Entries) == 0 && !vr.Incomplete {
 		vr.Notes = append(vr.Notes, Note{Code: NoteNone})
 	}
-	var trunc, links, other bool
+	var trunc, links, other, own bool
 	for _, e := range vr.Entries {
+		own = own || (e.Sub != "" && e.OtherSubs)
 		trunc = trunc || e.Truncated
 		links = links || e.NotFollowed > 0
 		other = other || e.OtherDevice > 0
 	}
 	vr.Notes = append(vr.Notes, permNotes(goos, vr.Entries)...)
+	if own {
+		vr.Notes = append(vr.Notes, Note{Code: NoteTrashesOwn})
+	}
 	if trunc {
 		vr.Notes = append(vr.Notes, Note{Code: NoteTruncated})
 	}

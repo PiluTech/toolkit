@@ -21,9 +21,18 @@ type Deps struct {
 	// (nil = os.Stat; só macOS).
 	DeviceNodeID func(path string) (uint64, error)
 	Now          func() time.Time
+	// UID é o uid de quem roda o toolkit (nil = os.Getuid; Windows não tem: sem uid nada é "do próprio usuário").
+	UID func() (int, bool)
 
 	allowImages bool
-	scanRoot    func(ctx context.Context, t Tree, o Options) (RootScan, error)
+	// remove e free são os ganchos de teste do apagar (nil = Root.Remove e o espaço livre do sistema): o teste conta as chamadas
+	// de remoção para provar que um volume recusado chega a ZERO.
+	remove func(r *os.Root, name string) error
+	free   func(path string) (uint64, error)
+	// beforeOpen roda entre o Lstat de uma pasta e o OpenRoot dela (só teste): é a janela em que um atacante trocaria a pasta
+	// por um link.
+	beforeOpen func(parent *os.Root, name string)
+	scanRoot   func(ctx context.Context, t Tree, o Options) (RootScan, error)
 }
 
 func (d Deps) readFile(p string) ([]byte, error) {
@@ -31,6 +40,23 @@ func (d Deps) readFile(p string) ([]byte, error) {
 		return d.ReadFile(p)
 	}
 	return os.ReadFile(p)
+}
+
+func (d Deps) freeFn() func(string) (uint64, error) {
+	if d.free != nil {
+		return d.free
+	}
+	return diskFree
+}
+
+func (d Deps) uid() (int, bool) {
+	if d.UID != nil {
+		return d.UID()
+	}
+	if u := os.Getuid(); u >= 0 { // -1 no Windows
+		return u, true
+	}
+	return 0, false
 }
 
 func (d Deps) now() time.Time {

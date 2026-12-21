@@ -7,10 +7,14 @@
 //	(b) ScanRoot: sobre uma raiz JÁ aberta (fs.FS). Tamanho e nº de itens sem seguir link nem atravessar dispositivo.
 //	(c) ListVolumes: por SO, só pelo exec.ReadOnlyRunner. Lista os volumes e recusa os que não são externos, com o motivo.
 //
-// Este pacote (PR 1) só LÊ. Nada aqui apaga, monta, ejeta ou eleva.
+// A leitura nunca escreve. O ÚNICO arquivo que apaga é apagar.go (só o Remove do *os.Root, item a item, ver docs/lixeiras.md); nada
+// aqui monta, ejeta, muda permissão ou eleva (contrato_test.go).
 package lixeiras
 
-import "time"
+import (
+	"io/fs"
+	"time"
+)
 
 // Refusal é o motivo (código estável) de um volume não ser candidato.
 type Refusal string
@@ -93,17 +97,26 @@ type Entry struct {
 	PermKind string `json:"perm_kind,omitempty"`
 	// NoRead: a própria pasta não tem bit de leitura (o .Trashes do Finder, modo 1333): o tamanho não dá para ler.
 	NoRead bool `json:"no_read,omitempty"`
+	// Sub: só o CONTEÚDO desta subpasta é a entrada (macOS: ".Trashes/<uid>" do próprio usuário, quando o .Trashes não deixa
+	// listar). Apagar esvazia a subpasta e nunca remove o .Trashes nem a subpasta. OtherSubs: existem outras subpastas (de outros
+	// usuários) que o toolkit não vê nem apaga.
+	Sub       string `json:"sub,omitempty"`
+	OtherSubs bool   `json:"other_subs,omitempty"`
+
+	// ident é a identidade (Lstat) da pasta de topo, ou da Sub, vista na leitura. O apagar a compara com os.SameFile logo antes
+	// de tocar na pasta: pasta trocada depois da leitura = não é apagada.
+	ident fs.FileInfo
 }
 
 // Códigos de Entry.Why e de Entry.PermKind.
 const (
 	WhyOtherDevice = "outro-ponto"      // há outro ponto de montagem dentro: não dá para apagar a pasta por inteiro
-	WhyLinks       = "links"            // há link/ponto de reanálise/especial dentro: não dá para apagar a pasta por inteiro
 	WhyIncomplete  = "lista-incompleta" // a leitura da raiz não terminou: nada é apagável
 	WhyNoEvidence  = "sem-prova"        // nome igual ao de uma lixeira, sem prova no conteúdo
 	WhyReadOnly    = "somente-leitura"
 	WhyTruncated   = "leitura-cortada" // a leitura bateu em MaxItems ou MaxDepth: o que há dentro não foi visto por inteiro
 	WhyState       = "nao-lida"        // a pasta não foi lida por inteiro (permissão, erro, ignorada)
+	WhyOtherUser   = "outro-usuario"   // .Trash-<uid> de outro usuário (Linux): só a do próprio uid
 
 	PermPrivacy = "privacidade" // EPERM
 	PermMode    = "modo"        // EACCES

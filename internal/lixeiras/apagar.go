@@ -1,0 +1,621 @@
+package lixeiras
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/PiluTech/toolkit/internal/textsafe"
+)
+
+// apagar.go é o ÚNICO arquivo do pacote que apaga, e só com o Remove do *os.Root (contrato_test.go). Regras (docs/lixeiras.md):
+//
+//   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto. Cada pasta é aberta como uma raiz própria
+//     (os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
+//     apagam os nomes de UM componente, cada um depois do seu Lstat. O os.Root impede sair do volume, mas SEGUE link que fica
+//     dentro dele: por isso um link trocado no lugar de uma pasta é pego pelo SameFile, nunca seguido.
+//   - Link simbólico, junção e ponto de reanálise: remove-se o próprio link. Outro dispositivo dentro: não desce, não apaga.
+//   - Antes de CADA pasta de topo: a identidade do volume é conferida de novo (st_dev/serial da raiz aberta e a reconsulta ao
+//     sistema com UUID) e o portão (volumeGate/entryGate) é refeito, sem confiar em Entry.Deletable.
+//   - Nunca eleva e nunca muda permissão ou atributo. O que o sistema recusar fica no relatório, com o motivo.
+
+// Códigos de ItemResult.Status.
+const (
+	StatusDone        = "apagado"
+	StatusPartial     = "parcial"
+	StatusSkipped     = "nao-apagado"
+	StatusInterrupted = "interrompido"
+)
+
+// Códigos de Left.Code e de ItemResult.Reason.
+const (
+	LeftOtherDevice = "outro-ponto"
+	LeftDepth       = "profundidade"
+	LeftChanged     = "mudou"
+	LeftNotEmpty    = "nao-vazia"
+	LeftPerm        = "permissao"
+	LeftError       = "erro"
+	LeftGate        = "recusado"
+	LeftIdentity    = "identidade"
+	LeftInterrupted = "interrompido"
+)
+
+const maxLeft = 50 // itens que sobraram detalhados por pasta; o resto só entra na conta
+
+// Left é algo que ficou para trás, com o motivo.
+type Left struct {
+	Path string `json:"path"` // relativo à pasta de topo, já escapado
+	Code string `json:"code"`
+	Err  string `json:"err,omitempty"`
+}
+
+// ItemResult é o resultado de UMA pasta de topo.
+type ItemResult struct {
+	Name         string `json:"name"`
+	Pattern      string `json:"pattern"`
+	Origin       Origin `json:"origin"`
+	Sub          string `json:"sub,omitempty"`
+	PlannedItems int    `json:"planned_items"`
+	PlannedBytes int64  `json:"planned_bytes"`
+	RemovedItems int    `json:"removed_items"`
+	RemovedBytes int64  `json:"removed_bytes"`
+	Status       string `json:"status"`
+	Reason       string `json:"reason,omitempty"` // código (LeftGate, LeftChanged, LeftIdentity...) quando nada ou só parte saiu
+	Detail       string `json:"detail,omitempty"` // texto do erro ou do portão
+	Left         []Left `json:"left,omitempty"`
+	LeftMore     int    `json:"left_more,omitempty"` // quantos ficaram além dos detalhados
+}
+
+// Result é o relatório de um volume.
+type Result struct {
+	Volume       Volume       `json:"volume"`
+	Items        []ItemResult `json:"items"`
+	Interrupted  bool         `json:"interrupted,omitempty"`
+	Aborted      string       `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
+	RemovedItems int          `json:"removed_items"`
+	RemovedBytes int64        `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
+	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
+	// nada se promete sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode não subir no mesmo valor.
+	FreeBefore uint64 `json:"free_before,omitempty"`
+	FreeAfter  uint64 `json:"free_after,omitempty"`
+	Measured   bool   `json:"measured"`
+}
+
+// OK diz se tudo o que foi planejado saiu por inteiro.
+func (r *Result) OK() bool {
+	if r.Interrupted || r.Aborted != "" {
+		return false
+	}
+	for _, it := range r.Items {
+		if it.Status != StatusDone {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Portões: refeitos aqui, sem confiar na tela nem em Entry.Deletable.
+
+// ErrGate é a recusa de um portão (o motivo vem no texto).
+var ErrGate = errors.New("recusado")
+
+func gate(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrGate, fmt.Sprintf(format, a...))
+}
+
+// volumeGate: só um volume externo PROVADO chega ao apagar. Sistema, interno, rede, imagem, partição de serviço (EFI...),
+// não montado, sem UUID, somente leitura e NTFS no macOS nunca passam, seja qual for o estado da lista.
+func volumeGate(goos string, v Volume) error {
+	switch {
+	case v.Refusal != RefNone:
+		return gate("volume recusado (%s)", v.Refusal)
+	case !v.Eligible || !v.Mounted || v.Mount == "":
+		return gate("volume não é um candidato montado")
+	case !validUUID(v.UUID):
+		return gate("volume sem UUID")
+	case v.ReadOnly:
+		return gate("volume somente leitura")
+	case goos == "darwin" && (v.FS == "ntfs" || v.FS == "ntfs3"):
+		return gate("NTFS no macOS é só leitura")
+	case goos != "windows" && v.Dev == 0:
+		return gate("dispositivo desconhecido")
+	case goos == "windows" && v.Serial == "":
+		return gate("sem número de série do volume")
+	}
+	return nil
+}
+
+// entryGate: a entrada é da lista fechada e apagável, lida por inteiro, sem outro ponto de montagem dentro.
+func entryGate(v Volume, e Entry) error {
+	spec, ok := Classify(e.Raw, v.CaseFold)
+	switch {
+	case !ok || spec.Key != e.Pattern:
+		return gate("nome fora da lista fechada")
+	case !spec.Deletable || spec.Category == CatShowOnly:
+		return gate("só mostrar: nunca é apagado")
+	case ambiguous[spec.Key] && !e.Evidence:
+		return gate("nome ambíguo sem prova no conteúdo")
+	case !e.Deletable:
+		return gate("a leitura não o marcou como apagável")
+	case e.State != StateOK || e.Unreadable > 0 || e.Truncated || e.OtherDevice > 0:
+		return gate("a pasta não foi lida por inteiro ou tem outro ponto de montagem dentro")
+	case e.ident == nil:
+		return gate("sem identidade lida")
+	case (spec.WantDir && e.Kind != "pasta") || (!spec.WantDir && e.Kind != "arquivo"):
+		return gate("o tipo não é o esperado")
+	case e.Sub != "" && (spec.Key != ".Trashes" || !strings.HasPrefix(e.Sub, e.Raw+"/")):
+		return gate("subpasta só vale para o .Trashes")
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Seleção
+
+// IncludeError é um nome de --incluir que não vale.
+type IncludeError struct {
+	Name   string
+	Reason string // "desconhecido", "so-mostrar", "lixeira"
+}
+
+func (e *IncludeError) Error() string { return "--incluir " + textsafe.Line(e.Name) + ": " + e.Reason }
+
+// IncludeNames são os restos de sistema que --incluir aceita (e só eles), na ordem da documentação.
+func IncludeNames() []string {
+	return []string{".Spotlight-V100", ".fseventsd", ".TemporaryItems", ".DS_Store", "._*"}
+}
+
+// ParseInclude valida os nomes de --incluir ANTES de qualquer leitura: só restos de sistema da lista, sem maiúsculas ASCII
+// distintas. Lixeira, "só mostrar" e nome desconhecido são erro. Devolve os padrões canônicos (Entry.Pattern).
+func ParseInclude(names []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, n := range names {
+		found := ""
+		for _, k := range IncludeNames() {
+			if lowerASCII(n) == lowerASCII(k) {
+				found = k
+			}
+		}
+		if found != "" {
+			out[found] = true
+			continue
+		}
+		reason := "desconhecido"
+		if spec, ok := Classify(n, true); ok && n != "._" {
+			switch {
+			case spec.Category == CatShowOnly || !spec.Deletable:
+				reason = "so-mostrar"
+			case spec.Category == CatTrash:
+				reason = "lixeira"
+			}
+		}
+		return nil, &IncludeError{Name: n, Reason: reason}
+	}
+	return out, nil
+}
+
+// Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
+// pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
+func Select(es []Entry, include map[string]bool) []Entry {
+	var out []Entry
+	for _, e := range es {
+		if !e.Deletable {
+			continue
+		}
+		if e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// SameSelection diz se o plano visto pelo usuário (shown) ainda vale diante da leitura nova (fresh): as mesmas pastas, as
+// mesmas identidades e sem crescimento grande. Encolher não invalida. Qualquer diferença = mostrar de novo.
+func SameSelection(shown, fresh []Entry) bool {
+	if len(shown) != len(fresh) {
+		return false
+	}
+	for i := range shown {
+		a, b := shown[i], fresh[i]
+		if a.Raw != b.Raw || a.Sub != b.Sub || a.Kind != b.Kind {
+			return false
+		}
+		if a.ident != nil && b.ident != nil && !os.SameFile(a.ident, b.ident) {
+			return false
+		}
+		if b.Items > a.Items+a.Items/10+100 || b.Bytes > a.Bytes+a.Bytes/10+1_000_000 {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Preparar
+
+// Prepared é um volume aberto, com a identidade provada e o plano lido de novo, pronto para ser confirmado e executado. Mantém
+// a raiz aberta: as pastas são apagadas por ela. Quem chama fecha com Close.
+type Prepared struct {
+	Volume Volume
+	items  []Entry
+	goos   string
+	deps   Deps
+	lim    Limits
+	root   *os.Root
+	ro     bool
+	incl   map[string]bool
+}
+
+// Items é o plano atual (o que a leitura mais recente selecionou).
+func (p *Prepared) Items() []Entry { return append([]Entry(nil), p.items...) }
+
+// Close fecha a raiz do volume.
+func (p *Prepared) Close() {
+	if p.root != nil {
+		_ = p.root.Close()
+		p.root = nil
+	}
+}
+
+// Prepare abre o volume (identidade no descritor e reconsulta ao sistema com UUID), lê a raiz de novo e seleciona o plano.
+// Volume que não passa no portão, lista incompleta e leitura que falha são erro: nada fica apagável na dúvida.
+func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, include map[string]bool) (*Prepared, error) {
+	if err := volumeGate(goos, v); err != nil {
+		return nil, err
+	}
+	root, err := OpenVolume(ctx, goos, d, v)
+	if err != nil {
+		return nil, err
+	}
+	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, incl: include,
+		ro: v.ReadOnly || (goos == "darwin" && (v.FS == "ntfs" || v.FS == "ntfs3"))}
+	if _, err := p.Rescan(ctx); err != nil {
+		p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// Rescan lê a raiz de novo e troca o plano. changed = o plano novo não é o que estava (mesmas pastas, mesmas identidades,
+// sem crescimento grande: SameSelection).
+func (p *Prepared) Rescan(ctx context.Context) (changed bool, err error) {
+	if p.root == nil {
+		return false, errors.New("volume fechado")
+	}
+	scan := ScanRoot
+	if p.deps.scanRoot != nil {
+		scan = p.deps.scanRoot
+	}
+	sctx, cancel := context.WithTimeout(ctx, p.lim.volumeTimeout())
+	defer cancel()
+	uid, uidKnown := p.deps.uid()
+	rs, err := scan(sctx, NewRootTreeAt(p.root, p.Volume.Mount), Options{Fold: p.Volume.CaseFold, ReadOnly: p.ro, Limits: p.lim, GOOS: p.goos, UID: uid, UIDKnown: uidKnown})
+	if err != nil {
+		return false, err
+	}
+	if rs.Incomplete {
+		return false, fmt.Errorf("%w: a leitura da raiz não terminou (%s)", ErrGate, rs.Err)
+	}
+	fresh := Select(rs.Entries, p.incl)
+	changed = p.items != nil && !SameSelection(p.items, fresh)
+	p.items = fresh
+	return changed, nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Executar
+
+func (d Deps) rm(r *os.Root, name string) error {
+	if d.remove != nil {
+		return d.remove(r, name)
+	}
+	return r.Remove(name)
+}
+
+// recheck confere a identidade do volume DE NOVO: o descritor aberto (st_dev/serial) e a reconsulta ao sistema (nó, dev,
+// serial e o mesmo UUID, não vazio).
+func (p *Prepared) recheck(ctx context.Context) error {
+	if err := checkIdentity(p.root, p.Volume); err != nil {
+		return fmt.Errorf("%w: %v", ErrIdentity, err)
+	}
+	return p.deps.confirmIdentity(ctx, p.goos, p.Volume)
+}
+
+// Execute apaga o plano, uma pasta de topo por vez. Ctrl+C (contexto cancelado) para ENTRE os itens e dentro da pasta, e o
+// relatório diz o que saiu e o que ficou. Falha em uma pasta não impede as outras; falha de identidade do volume interrompe o
+// volume inteiro (o resto não é tocado).
+func (p *Prepared) Execute(ctx context.Context) *Result {
+	res := &Result{Volume: p.Volume}
+	free := p.deps.freeFn()
+	before, errBefore := free(p.Volume.Mount)
+	for _, e := range p.items {
+		it := ItemResult{Name: e.Name, Pattern: e.Pattern, Origin: e.Origin, Sub: textsafe.Line(e.Sub), PlannedItems: e.Items, PlannedBytes: e.Bytes}
+		switch {
+		case res.Aborted != "":
+			it.Status, it.Reason, it.Detail = StatusSkipped, LeftIdentity, res.Aborted
+		case ctx.Err() != nil:
+			res.Interrupted = true
+			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
+		default:
+			p.removeTop(ctx, e, &it)
+			if it.Reason == LeftIdentity {
+				res.Aborted = it.Detail
+			}
+			if ctx.Err() != nil {
+				res.Interrupted = true
+			}
+		}
+		res.Items = append(res.Items, it)
+		res.RemovedItems += it.RemovedItems
+		res.RemovedBytes += it.RemovedBytes
+	}
+	// o livre é MEDIDO antes e depois (a medida final não usa o contexto: roda também depois do Ctrl+C)
+	if after, err := free(p.Volume.Mount); err == nil && errBefore == nil {
+		res.FreeBefore, res.FreeAfter, res.Measured = before, after, true
+	}
+	return res
+}
+
+// skip fecha o item sem apagar nada.
+func skip(it *ItemResult, code string, err error) {
+	it.Status, it.Reason = StatusSkipped, code
+	if err != nil {
+		it.Detail = textsafe.Line(err.Error())
+	}
+}
+
+// removeTop apaga UMA pasta de topo (ou arquivo da lista), refazendo os portões e a identidade antes de tocar em qualquer coisa.
+func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
+	if err := volumeGate(p.goos, p.Volume); err != nil {
+		skip(it, LeftGate, err)
+		return
+	}
+	if err := entryGate(p.Volume, e); err != nil {
+		skip(it, LeftGate, err)
+		return
+	}
+	if err := p.recheck(ctx); err != nil {
+		skip(it, LeftIdentity, err)
+		return
+	}
+	rfi, err := p.root.Lstat(".")
+	if err != nil {
+		skip(it, LeftError, err)
+		return
+	}
+	rootDev, rootKnown := deviceOf(rfi)
+	t := &tally{ctx: ctx, deps: p.deps, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
+
+	switch {
+	case e.Sub != "":
+		p.emptyOwnTrashes(e, it, t)
+	case e.Kind == "arquivo":
+		p.removeFileEntry(e, it, t)
+	default:
+		p.removeDirEntry(e, it, t)
+	}
+	t.finish(it)
+}
+
+func (p *Prepared) removeFileEntry(e Entry, it *ItemResult, t *tally) {
+	fi, err := p.root.Lstat(e.Raw)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone // já não existe
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	if kindOf(fi) != "arquivo" || !os.SameFile(fi, e.ident) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	t.remove(p.root, e.Raw, "", fi)
+}
+
+func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
+	fi, err := p.root.Lstat(e.Raw)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	if kindOf(fi) != "pasta" || !os.SameFile(fi, e.ident) || (t.rootKnown && !sameDev(fi, t.rootDev)) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	if p.deps.beforeOpen != nil {
+		p.deps.beforeOpen(p.root, e.Raw)
+	}
+	sub, err := p.root.OpenRoot(e.Raw)
+	if err != nil {
+		skip(it, LeftError, err)
+		return
+	}
+	// o descritor aberto TEM de ser a pasta que o Lstat viu: se o nome virou um link para outra pasta do volume (o os.Root
+	// segue link que fica dentro dele), o SameFile pega aqui e nada dentro é tocado.
+	st, err := sub.Stat(".")
+	if err != nil || !os.SameFile(st, fi) {
+		_ = sub.Close()
+		skip(it, LeftChanged, nil)
+		return
+	}
+	t.empty(sub, "", 0)
+	_ = sub.Close() // antes de remover a própria pasta (no Windows não se remove pasta aberta)
+	if t.interrupted || len(t.left)+t.leftMore > 0 {
+		return
+	}
+	// RemovedItems conta o que havia DENTRO da pasta (como Entry.Items do plano): a própria pasta de topo não entra na conta
+	before := t.removed
+	t.remove(p.root, e.Raw, "", fi)
+	if t.removed > before {
+		t.removed--
+	}
+}
+
+// emptyOwnTrashes esvazia o CONTEÚDO de .Trashes/<uid> (do próprio usuário). Nunca remove o .Trashes nem a subpasta, e não toca
+// nas subpastas dos outros usuários.
+func (p *Prepared) emptyOwnTrashes(e Entry, it *ItemResult, t *tally) {
+	uid, ok := p.deps.uid()
+	parent, name, cut := strings.Cut(e.Sub, "/")
+	if !ok || !cut || p.goos != "darwin" || parent != e.Raw || name != strconv.Itoa(uid) {
+		skip(it, LeftGate, errors.New("subpasta própria inválida"))
+		return
+	}
+	sub, sfi, err := openOwnSubRoot(p.root, p.Volume.Mount, parent, name, uid)
+	if err != nil {
+		skip(it, LeftChanged, err)
+		return
+	}
+	defer func() { _ = sub.Close() }()
+	if !os.SameFile(sfi, e.ident) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	t.empty(sub, "", 0)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+// tally junta o que saiu e o que ficou de UMA pasta de topo.
+type tally struct {
+	ctx         context.Context
+	deps        Deps
+	rootDev     uint64
+	rootKnown   bool
+	maxDepth    int
+	removed     int
+	bytes       int64
+	left        []Left
+	leftMore    int
+	interrupted bool
+	steps       int
+}
+
+func (t *tally) addLeft(rel, code string, err error) {
+	if len(t.left) >= maxLeft {
+		t.leftMore++
+		return
+	}
+	l := Left{Path: textsafe.Line(rel), Code: code}
+	if err != nil {
+		l.Err = textsafe.Line(err.Error())
+	}
+	t.left = append(t.left, l)
+}
+
+// remove apaga UM nome (um componente) da raiz dir. Link, junção e ponto de reanálise saem como eles mesmos (nunca seguidos:
+// o Remove do os.Root não segue o último componente). Arquivo que já sumiu não é falha.
+func (t *tally) remove(dir *os.Root, name, rel string, fi fs.FileInfo) {
+	err := t.deps.rm(dir, name)
+	switch {
+	case err == nil:
+		t.removed++
+		if fi != nil && fi.Mode().IsRegular() {
+			t.bytes += fi.Size()
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		// já saiu (no FAT/exFAT o sistema remove o ._x junto com o x)
+	case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, fs.ErrExist):
+		t.addLeft(rel+name, LeftNotEmpty, nil)
+	case errors.Is(err, fs.ErrPermission):
+		t.addLeft(rel+name, LeftPerm, err)
+	default:
+		t.addLeft(rel+name, LeftError, err)
+	}
+}
+
+// empty apaga o que há dentro de dir (uma raiz própria, já com a identidade conferida), item a item. Lê TODOS os nomes antes de
+// apagar o primeiro (apagar durante a leitura em lotes pode pular entradas). Não segue nada, não atravessa dispositivo.
+func (t *tally) empty(dir *os.Root, rel string, depth int) {
+	names, err := readNames(dir)
+	if err != nil {
+		t.addLeft(rel+".", LeftError, err)
+	}
+	for _, n := range names {
+		if t.steps++; t.steps%64 == 0 && t.ctx.Err() != nil {
+			t.interrupted = true
+		}
+		if t.interrupted {
+			t.addLeft(rel+n, LeftInterrupted, nil)
+			continue
+		}
+		fi, err := dir.Lstat(n)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				t.addLeft(rel+n, LeftError, err)
+			}
+			continue
+		}
+		if kindOf(fi) != "pasta" {
+			t.remove(dir, n, rel, fi) // arquivo, link, ponto de reanálise, pipe, socket, dispositivo: o próprio item
+			continue
+		}
+		if t.rootKnown && !sameDev(fi, t.rootDev) {
+			t.addLeft(rel+n, LeftOtherDevice, nil)
+			continue
+		}
+		if depth+1 >= t.maxDepth {
+			t.addLeft(rel+n, LeftDepth, nil)
+			continue
+		}
+		if t.deps.beforeOpen != nil {
+			t.deps.beforeOpen(dir, n)
+		}
+		child, err := dir.OpenRoot(n)
+		if err != nil {
+			t.addLeft(rel+n, LeftError, err)
+			continue
+		}
+		if st, err := child.Stat("."); err != nil || !os.SameFile(st, fi) {
+			_ = child.Close()
+			t.addLeft(rel+n, LeftChanged, nil)
+			continue
+		}
+		before := t.leftMore + len(t.left)
+		t.empty(child, rel+n+"/", depth+1)
+		_ = child.Close()
+		if t.leftMore+len(t.left) > before || t.interrupted {
+			continue // sobrou algo dentro: a pasta não sai (e não se insiste)
+		}
+		t.remove(dir, n, rel, fi)
+	}
+}
+
+func readNames(dir *os.Root) ([]string, error) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Readdirnames(-1)
+}
+
+// finish fecha o ItemResult com o que o tally contou.
+func (t *tally) finish(it *ItemResult) {
+	if it.Status == StatusSkipped {
+		return
+	}
+	it.RemovedItems, it.RemovedBytes, it.Left, it.LeftMore = t.removed, t.bytes, t.left, t.leftMore
+	switch {
+	case t.interrupted:
+		it.Status, it.Reason = StatusInterrupted, LeftInterrupted
+	case len(t.left)+t.leftMore > 0:
+		it.Status, it.Reason = StatusPartial, t.left[0].Code
+		if t.removed == 0 {
+			it.Status = StatusSkipped
+		}
+	default:
+		it.Status = StatusDone
+	}
+}

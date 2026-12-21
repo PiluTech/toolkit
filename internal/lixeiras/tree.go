@@ -15,10 +15,17 @@ type Tree interface {
 	ReadDir(name string, fn func(fs.DirEntry) bool) error
 }
 
-// NewRootTree embrulha uma raiz aberta.
-func NewRootTree(r *os.Root) Tree { return rootTree{r} }
+// NewRootTree embrulha uma raiz aberta (sem o caminho do ponto de montagem: sem OpenOwnSub).
+func NewRootTree(r *os.Root) Tree { return rootTree{r: r} }
 
-type rootTree struct{ r *os.Root }
+// NewRootTreeAt embrulha a raiz aberta de um volume montado em mount (o caminho já provado sem link por OpenVolume). Com ele a
+// árvore sabe abrir a subpasta própria de um .Trashes que não deixa listar (trashes.go).
+func NewRootTreeAt(r *os.Root, mount string) Tree { return rootTree{r: r, mount: mount} }
+
+type rootTree struct {
+	r     *os.Root
+	mount string
+}
 
 func (t rootTree) Lstat(name string) (fs.FileInfo, error) { return t.r.Lstat(name) }
 
