@@ -95,8 +95,8 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
   Se falhar no meio do apagar, o volume inteiro para (`consulta`). Falha seguida de ausência na nova tentativa continua sendo falha de
   consulta: são uma ausência só, não se afirma que o disco saiu.
 - **O volume não é o mesmo** (`identidade`): outro volume ou outro nó no mesmo ponto de montagem, o mesmo volume em outro ponto, ou
-  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa, e a mensagem diz que o disco naquele ponto não é o que foi lido
-  (não que sumiu).
+  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa, e a mensagem diz que o disco naquele ponto não é o que foi lido,
+  ou que não deu para confirmar (não que sumiu).
 - **O volume não veio na reconsulta** (ausente ou sem ponto de montagem, sem erro): o `diskutil` já omitiu por um instante um volume
   montado. **Antes do primeiro `Remove`** há **uma** nova consulta depois de 800 ms (cancelável); se ele voltar, toda a conferência roda
   de novo sobre o resultado novo, inclusive a do descritor aberto; se continuar ausente, "O disco saiu" (`saiu`). Depois do primeiro

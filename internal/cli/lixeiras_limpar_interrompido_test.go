@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -107,5 +108,17 @@ func TestVolumePedidoComListagemQueFalhou(t *testing.T) {
 		if err == nil || !strings.Contains(all, "diskutil list external") || strings.Contains(all, "nenhum volume") || fp.executed != 0 {
 			t.Errorf("%v: err=%v\n%s", args, err, all)
 		}
+	}
+}
+
+// Disco tirado antes de abrir pode falhar já no caminho (fs.ErrNotExist): a CLI diz o mesmo que a TUI.
+func TestLimparPontoDeMontagemQueSumiu(t *testing.T) {
+	deps, fp, _ := limparSetup(t, "", false, "")
+	deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+		return nil, &fs.PathError{Op: "lstat", Path: "/Volumes/SSD", Err: fs.ErrNotExist}
+	}
+	_, errOut, err := runLimparCmd(t, deps, "--sim", "--volume", "/Volumes/SSD")
+	if err == nil || !strings.Contains(errOut, "o disco saiu: nada foi apagado") || fp.executed != 0 {
+		t.Errorf("err=%v stderr=%q", err, errOut)
 	}
 }

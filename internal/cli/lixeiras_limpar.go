@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -237,7 +238,7 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 		switch {
 		case ctx.Err() != nil:
 			return errors.New(T("interrompido antes de apagar: nada foi apagado", "interrupted before deleting: nothing was deleted", "interrumpido antes de borrar: no se borró nada"))
-		case errors.Is(err, lixeiras.ErrGone):
+		case errors.Is(err, lixeiras.ErrGone) || errors.Is(err, fs.ErrNotExist):
 			return errors.New(T("o disco saiu: nada foi apagado", "the disk is gone: nothing was deleted", "el disco salió: no se borró nada"))
 		case errors.Is(err, lixeiras.ErrQuery) || errors.Is(err, context.DeadlineExceeded):
 			return errors.New(T("não consegui conferir o disco agora. Nada foi apagado; tente de novo", "could not check the disk right now. Nothing was deleted; try again", "no pude comprobar el disco ahora. No se borró nada; inténtelo de nuevo"))

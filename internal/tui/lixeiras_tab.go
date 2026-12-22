@@ -449,14 +449,14 @@ func (t *LixTab) onDone(m lixDoneMsg) {
 		t.setNotice(msg+".", false)
 		t.res = &Result{Kind: ResultInfo, Title: msg}
 	case errors.Is(m.err, ErrLixQuery):
-		t.view = false
+		t.view, t.keepNotice = false, true
 		again := t.tr("Nada foi apagado; tente de novo (c).", "Nothing was deleted; try again (c).", "No se borró nada; inténtelo de nuevo (c).")
 		title := t.tr("Não consegui conferir o disco agora", "Could not check the disk right now", "No pude comprobar el disco ahora")
 		t.setNotice(title+". "+again, true)
 		t.res = &Result{Kind: ResultError, Title: title, Lines: []string{again, textsafe.Line(m.err.Error())}}
 	case errors.Is(m.err, ErrLixSwapped):
 		t.view, t.keepNotice = false, true
-		title := t.tr("O disco naquele ponto não é o que foi lido", "The disk at that mount point is not the one that was read", "El disco en ese punto no es el que se leyó")
+		title := t.tr("O disco naquele ponto não é o que foi lido (ou não deu para confirmar)", "The disk at that mount point is not the one that was read (or it could not be confirmed)", "El disco en ese punto no es el que se leyó (o no se pudo confirmar)")
 		again := t.tr("Nada foi apagado. Leia os discos de novo (c).", "Nothing was deleted. Read the disks again (c).", "No se borró nada. Lea los discos de nuevo (c).")
 		t.setNotice(title+". "+again, true)
 		t.res = &Result{Kind: ResultError, Title: title, Lines: []string{again, textsafe.Line(m.err.Error())}}

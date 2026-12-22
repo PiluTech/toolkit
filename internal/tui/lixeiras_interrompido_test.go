@@ -164,3 +164,53 @@ func TestLixReleituraComDiscoRecusadoNaoDizQueSaiu(t *testing.T) {
 		t.Errorf("status %q", s)
 	}
 }
+
+// O que o resultado diz (nada chamado, terminado por inteiro) chega à saída por sinal.
+func TestRunSinalComResultadoLevaUntouchedEComplete(t *testing.T) {
+	for _, c := range []struct {
+		res                        LixResult
+		wantNothing, wantCompleted bool
+	}{
+		{LixResult{Text: "r", Untouched: true}, true, false},
+		{LixResult{Text: "r", Complete: true}, false, true},
+		{LixResult{Text: "r"}, false, false},
+	} {
+		be := &fakeLix{info: lixSample(), plan: lixPlanSample(), blockRun: make(chan struct{})}
+		res := c.res
+		be.execFn = func(context.Context, string) (LixExec, error) { return LixExec{Result: &res}, nil }
+		m, tab := lixModel(t, be, 100, 30)
+		runModel(m, lmk(m, "enter"))
+		runModel(m, lmk(m, "r"))
+		for _, r := range "SSD" {
+			runModel(m, lmk(m, string(r)))
+		}
+		msgs := startAsync(lmk(m, "enter"))
+		waitExec(t, be)
+		m.Update(signalMsg{sig: syscall.SIGTERM})
+		m.Update(<-msgs)
+		nothing, completed, _ := tab.SignalDetail()
+		if nothing != c.wantNothing || completed != c.wantCompleted || m.FinalReport() != "r" {
+			t.Errorf("%+v: nothing=%v completed=%v relatório=%q", c.res, nothing, completed, m.FinalReport())
+		}
+	}
+}
+
+// Consulta que falhou seguida de uma releitura sem o disco é uma ausência só: o aviso não vira "o disco saiu".
+func TestLixConsultaQueFalhaSeguidaDeReleituraSemODisco(t *testing.T) {
+	outro := lixSample()
+	outro.Volumes = outro.Volumes[1:]
+	for _, info := range []LixInfo{{OS: "darwin"}, outro} {
+		be := &fakeLix{info: lixSample(), plan: lixPlanSample()}
+		be.execFn = func(context.Context, string) (LixExec, error) {
+			be.mu.Lock()
+			be.info = info
+			be.mu.Unlock()
+			return LixExec{}, ErrLixQuery
+		}
+		tab := lixConfirm(t, be, diagfmt.PT)
+		lkeys(tab, "enter")
+		if s := tab.Status(); !strings.Contains(s, "Não consegui conferir o disco agora") || strings.Contains(s, "saiu") {
+			t.Errorf("%d discos: status %q", len(info.Volumes), s)
+		}
+	}
+}
