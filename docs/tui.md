@@ -36,9 +36,9 @@ legado (uma área por aba, números 1 a N, Tab percorre todas, sem a linha 2) e 
 
 Seção interativa (`internal/tui/inicio_tab.go`, montada em `internal/cli/tui_inicio.go`): uma lista por OBJETIVO, cada um com
 título, uma frase didática (quebra na largura, nunca leva reticências) e, quando vale, uma etiqueta de estado ou requisito
-(símbolo + palavra, nunca só cor). Os nove objetivos: Instalar programas (1 Apps), Preparar a máquina com uma receita (1
+(símbolo + palavra, nunca só cor). Os dez objetivos (o 10º não tem atalho de dígito: 1–9 vão direto, o resto por Enter): Instalar programas (1 Apps), Preparar a máquina com uma receita (1
 Receitas), Ver a saúde da máquina (2 Diagnóstico), Remover apps nativos do Windows (2 Apps nativos; `! só Windows` fora do
-Windows), Deixar o Windows mais leve (2 Otimização; `! só Windows` fora do Windows; a descrição promete a leitura de gargalos e as animações experimentais, com backup e desfazer; sem ganho), Proteger a privacidade do Windows (3 Privacidade; `! só Windows` fora do Windows, `! pede administrador para alguns
+Windows), Deixar o Windows mais leve (2 Otimização; `! só Windows` fora do Windows; a descrição promete a leitura de gargalos e as animações experimentais, com backup e desfazer; sem ganho), Limpar as lixeiras de SSD e pendrive (2 Lixeiras de discos externos; a descrição diz que apaga de vez e que não há como desfazer), Proteger a privacidade do Windows (3 Privacidade; `! só Windows` fora do Windows, `! pede administrador para alguns
 itens` no Windows sem administrador), Permitir só os USB conhecidos (modo empresa) — experimental (3 USB permitidos (experimental); `! só Windows` fora do Windows, `! experimental · pede administrador` no Windows sem administrador e `! experimental` como administrador; Enter só abre a seção, que não lê nada até a tecla `c`), Analisar a rede (4 Análise) e Ver o que já rodou (5 Execuções). As etiquetas
 usam só o que o cli já sabe (GOOS e `Options.IsAdmin`): nada é lido do sistema. A etiqueta vai à direita do título quando cabe,
 senão numa linha própria. Com folga há uma linha em branco entre os itens (120x40); em 80x24 a lista compacta e cabe inteira.

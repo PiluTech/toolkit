@@ -79,3 +79,9 @@ type Resulter interface {
 	Result() *Result
 	Dismiss()
 }
+
+// KeyTailer é opcional: a seção troca o "? ajuda  q sair" fixo da barra (ok=true) quando essas teclas não valem (campo de texto
+// aberto, ou apagando). tail vazio = nada no fim.
+type KeyTailer interface {
+	Tail() (tail []KeyHint, ok bool)
+}

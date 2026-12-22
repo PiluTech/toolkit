@@ -326,7 +326,7 @@ func TestLixConfirmacaoMostraPlanoAvisoENomeNosTresIdiomas(t *testing.T) {
 				t.Errorf("%v: sem %q:\n%s", lang, w, v)
 			}
 		}
-		if !strings.Contains(v, "( SSD )") && !strings.Contains(v, "(SSD)") {
+		if !strings.Contains(v, ": SSD (") {
 			t.Errorf("%v: a tela tem de dizer o que digitar:\n%s", lang, v)
 		}
 	}

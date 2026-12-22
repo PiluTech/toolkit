@@ -122,6 +122,13 @@ etapa falhar depois da retomada, ele para e reporta, sem entrar em loop de reboo
 Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato completo em
 [docs/receitas.md](docs/receitas.md).
 
+## Lixeiras de SSD e pendrive
+
+`toolkit lixeiras` (e a aba "Lixeiras de discos externos" da TUI, em Máquina) acha as lixeiras e os restos de sistema que Windows e macOS
+deixam na raiz de um SSD externo, pendrive ou cartão (`$RECYCLE.BIN`, `.Trashes`, `.Trash-1000`, `.DS_Store`…) e mostra quanto ocupam. Para
+apagar (`toolkit lixeiras limpar` ou a aba) você vê o plano e **digita o nome do disco**. **Apagar é permanente: não vai para outra lixeira e não
+há como desfazer.**
+
 ## O que o toolkit não faz
 
 - **Não ativa nem contorna licenciamento.** Nada de ativadores de Windows ou Office, cracks ou
@@ -132,11 +139,9 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
   versão fixada e com hash conferido.
 - **Não roda a TUI inteira como root.** No Linux e no macOS, o `sudo` vai só nos comandos que precisam.
   No Windows, o toolkit pede elevação (UAC) só quando algo escolhido exige admin.
-- **Lixeiras de SSD e pendrive (`toolkit lixeiras`, aba "Lixeiras de discos externos"):** só mexe em disco externo que
-  ela prova ser externo, só nas pastas de uma lista fechada na raiz do volume e só depois de você **digitar o nome do
-  disco**. Apagar é **permanente**: não vai para outra lixeira e **não há como desfazer**. Nunca toca no disco do
-  sistema, em outro volume do mesmo disco físico nem no que só é mostrado (ex.: `System Volume Information`).
-  Detalhes e limites em [docs/lixeiras.md](docs/lixeiras.md).
+- **Não apaga fora do que você escolheu, nem no disco do sistema.** As lixeiras de SSD e pendrive (`toolkit lixeiras`)
+  só valem em disco externo provado, só nas pastas de uma lista fechada na raiz do volume e nunca no que só é mostrado
+  (ex.: `System Volume Information`). Detalhes em [docs/lixeiras.md](docs/lixeiras.md).
 - **Não grava segredos no log.** Tokens como o `GITHUB_TOKEN` são mascarados.
 
 ## Documentação

@@ -212,6 +212,11 @@ func (m *Model) keyBar() string {
 		tail = []KeyHint{{"q", "interromper"}}
 	default:
 		hints = m.tabs[m.active].Keys()
+		if kt, ok := m.tabs[m.active].(KeyTailer); ok {
+			if t, replace := kt.Tail(); replace {
+				tail = t
+			}
+		}
 	}
 	if m.w < 70 && len(hints) > 3 {
 		hints = hints[:3]

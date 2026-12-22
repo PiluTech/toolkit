@@ -298,9 +298,9 @@ fica aberto enquanto a pessoa digita.
 **Ctrl+C:** durante o apagar o primeiro cancela o contexto (checado a cada item; o item atual termina e o relatório mostra o que ficou); o segundo
 sai na hora. SIGTERM/SIGHUP valem como o primeiro (`lixSignals`).
 
-**Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (`ErrLixGone`:
-"o disco não está mais lá", nada foi apagado), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›
-Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`Esc`), 80x24, 60x16 e sem cor (`NO_COLOR`).
+**Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
+"o disco não está mais lá", nada foi apagado; DURANTE o apagar, o relatório parcial (o que saiu e o que ficou) continua na tela e a lista relida só aparece ao fechá-lo), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›
+Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`Esc`), 80x24, 60x16 (testado pelo Model inteiro) e sem cor (`NO_COLOR`).
 
 ```
  [0 Máquina › Lixeiras de discos externos]                               v0.5.0
@@ -336,10 +336,12 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
  >[ Cancelar ]<   ( Apagar de vez: digite o nome )
 
  Digite o nome do disco para apagar de vez, ou Esc para cancelar:
- > ▏   (SSD)
+ > ssd▏
+   nome do disco: SSD (maiúsculas e minúsculas contam)
+ ! O texto não confere com o nome do disco: nada foi apagado.
 ────────────────────────────────────────────────────────────────────────────────
- Confirmação aberta: nada é apagado até você digitar o nome do disco e teclar …
- digite o nome do disco  Enter apaga (só se igual)  Esc cancela  ? ajuda  q sair
+ O texto não confere com o nome do disco: nada foi apagado.
+ digite o nome do disco  Enter apaga (só se igual)  Esc cancela  Ctrl+C sair
 ```
 
 ```
@@ -350,6 +352,45 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
 ────────────────────────────────────────────────────────────────────────────────
  ↑↓ rolar  Esc voltar  ? ajuda  q sair
 ```
+
+Mais telas (80x16, sem cor; o cabeçalho sem cor põe o nome do disco em MAIÚSCULAS, mas a comparação é a do nome real, com caixa):
+
+```
+ LIXEIRAS DE DISCOS EXTERNOS · 0 disco(s)
+ Nenhum SSD externo, pendrive ou cartão encontrado. Ligue o disco e tecle c para
+   ler de novo.
+```
+
+```
+ SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
+ marcados: 0 · 0 B
+ » O macOS recusou a operação em alguma pasta (EPERM). Em Ajustes do Sistema ›
+   Privacidade e Segurança, libere o Terminal em "Volumes removíveis".
+ Nenhuma lixeira nem resto da lista fechada na raiz deste disco.
+```
+
+```
+ ~ Apagando… Ctrl+C para parar.
+ Ctrl+C para (2x sai)
+```
+
+Confirmação em 60x16 (o corpo rola; o campo e o nome esperado nunca somem):
+
+```
+ APAGAR DE VEZ AS PASTAS MARCADAS?
+ SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há
+   como desfazer.
+ ↓ mais 4 linhas
+ >[ Cancelar ]<   ( Apagar de vez: digite o nome )
+ Digite o nome do disco para apagar de vez, ou Esc para
+   cancelar:
+ > ssd▏
+   nome do disco: SSD (maiúsculas e minúsculas contam)
+```
+
+Enquanto o campo está aberto a barra de teclas não oferece `?` nem `q` (são letras do nome): só "digite o nome do disco, Enter, Esc, Ctrl+C sair"
+(`tui.KeyTailer`). Durante o apagar a aba mostra o estado "Apagando…"; o resultado (o que saiu e o que ficou, com o motivo) vem de uma vez no fim,
+sem barra de progresso por item.
 
 **Testes da aba:** `internal/tui/lixeiras_tab_test.go` e `lixeiras_model_test.go` (backend falso; o Model inteiro, inclusive que `q` e números não
 saem com o campo aberto e o Ctrl+C em duas etapas), `internal/cli/tui_lixeiras_test.go` (backend sobre `PrepareBy` falso, plano que mudou, disco

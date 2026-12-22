@@ -319,6 +319,10 @@ func (t *LixTab) onLoaded(m lixLoadedMsg) {
 		v, ok := t.volume(t.disk)
 		switch {
 		case !ok || !v.Eligible:
+			if t.view { // o relatório do apagar (o que saiu e o que ficou) continua na tela; a lista de discos vem ao fechá-lo
+				t.screen, t.asking = lixDisks, false
+				return
+			}
 			t.screen, t.view, t.asking, t.scroll = lixDisks, false, false, 0
 			t.setNotice(t.tr("O disco saiu da lista (foi tirado ou desmontado): nada foi apagado depois disso.", "The disk left the list (removed or unmounted): nothing was deleted after that.", "El disco salió de la lista (lo quitaron o lo desmontaron): no se borró nada después de eso."), true)
 		default:
@@ -655,6 +659,17 @@ func (t *LixTab) Keys() []KeyHint {
 	return []KeyHint{{"↑↓", t.tr("mover", "move", "mover")}, {"espaço", t.tr("marcar", "mark", "marcar")}, act("p").Hint(), act("r").Hint(), act("b").Hint(), act("t").Hint(), act("c").Hint(), {"Esc", t.tr("discos", "disks", "discos")}}
 }
 
+// Tail implementa KeyTailer: com o campo de texto aberto "?" e "q" são letras do nome, então a barra não os oferece.
+func (t *LixTab) Tail() ([]KeyHint, bool) {
+	switch {
+	case t.asking:
+		return []KeyHint{{"Ctrl+C", t.tr("sair", "quit", "salir")}}, true
+	case t.busy == lixRunning:
+		return nil, true
+	}
+	return nil, false
+}
+
 // HelpKeys implementa SectionHelper.
 func (t *LixTab) HelpKeys() []KeyDef {
 	if !t.usable() {
@@ -677,8 +692,10 @@ func (t *LixTab) HelpKeys() []KeyDef {
 // Status implementa Tab.
 func (t *LixTab) Status() string {
 	switch {
+	case t.asking && t.conf != nil && t.notice != "":
+		return t.notice
 	case t.asking && t.conf != nil:
-		return t.tr("Confirmação aberta: nada é apagado até você digitar o nome do disco e teclar Enter.", "Confirmation open: nothing is deleted until you type the disk name and press Enter.", "Confirmación abierta: no se borra nada hasta que escriba el nombre del disco y pulse Enter.") + noticeSuffix(t.notice, t.warn)
+		return t.tr("Nada é apagado até digitar o nome do disco.", "Nothing is deleted until you type the disk name.", "No se borra nada hasta escribir el nombre del disco.")
 	case t.busy == lixRunning && t.notice == "":
 		return t.theme.Spin(t.frame) + " " + t.tr("Apagando… Ctrl+C para parar.", "Deleting… Ctrl+C to stop.", "Borrando… Ctrl+C para parar.")
 	case t.busy == lixReading:
@@ -687,16 +704,6 @@ func (t *LixTab) Status() string {
 		return SymWarn + " " + t.notice
 	}
 	return t.notice
-}
-
-func noticeSuffix(n string, warn bool) string {
-	if n == "" {
-		return ""
-	}
-	if warn {
-		return " " + SymWarn + " " + n
-	}
-	return " " + n
 }
 
 // More implementa Tab.
@@ -767,13 +774,24 @@ func (t *LixTab) stateBlock(w, h int, kind string) []string {
 
 func (t *LixTab) askLines(w, h int) []string {
 	prompt := wrapLine(" "+t.tr("Digite o nome do disco para apagar de vez, ou Esc para cancelar:", "Type the disk name to delete for good, or Esc to cancel:", "Escriba el nombre del disco para borrar definitivamente, o Esc para cancelar:"), w)
-	var field string
+	var fl []string
 	if t.plan.TokenOK {
-		field = " " + t.theme.Accent().Render(">") + " " + textsafe.Line(t.typed) + t.theme.Bold().Render("▏") + "   " + t.theme.Muted().Render("("+textsafe.Line(t.plan.Token)+")")
+		// texto digitado: só o fim cabe se for longo (nunca quebra um campo com estilo); o nome esperado vai na linha de baixo
+		typed := textsafe.Line(t.typed)
+		if r := []rune(typed); len(r) > max(w-6, 4) {
+			typed = "…" + string(r[len(r)-max(w-7, 3):])
+		}
+		fl = append(fl, " "+t.theme.Accent().Render(">")+" "+typed+t.theme.Bold().Render("▏"))
+		name := t.tr("nome do disco: ", "disk name: ", "nombre del disco: ") + textsafe.Line(t.plan.Token) + t.tr(" (maiúsculas e minúsculas contam)", " (case matters)", " (mayúsculas y minúsculas cuentan)")
+		for _, l := range wrapLine("   "+name, w) {
+			fl = append(fl, t.theme.Muted().Render(l))
+		}
 	} else {
-		field = " " + t.theme.Warn().Render(SymWarn) + " " + t.tr("este disco não tem nome imprimível para confirmar: nada será apagado.", "this disk has no printable name to confirm: nothing will be deleted.", "este disco no tiene un nombre imprimible para confirmar: no se borrará nada.")
+		fl = wrapLine(" "+t.theme.Warn().Render(SymWarn)+" "+t.tr("este disco não tem nome imprimível para confirmar: nada será apagado.", "this disk has no printable name to confirm: nothing will be deleted.", "este disco no tiene un nombre imprimible para confirmar: no se borrará nada."), w)
 	}
-	fl := wrapLine(field, w)
+	if t.notice != "" { // o aviso (nome errado, plano mudou) fica junto do campo (a barra de estado é curta)
+		fl = append(fl, wrapLine(" "+t.theme.Warn().Render(SymWarn)+" "+t.notice, w)...)
+	}
 	tail := append(append([]string{""}, prompt...), fl...)
 	// o campo tem prioridade sobre o corpo da confirmação: em altura mínima o corpo perde linhas, nunca o campo
 	room := max(h-len(tail), 1)
