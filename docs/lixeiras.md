@@ -193,7 +193,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   item** e mostra o parcial; o **segundo encerra o processo na hora** (código 130).
 - **Relatório:** por pasta o que saiu, o que ficou e por quê (`permissao`, `outro-ponto`, `mudou`, `nao-vazia`, `profundidade`, `erro`,
   `interrompido`), os itens e bytes removidos (`removed_items` conta o que havia **dentro** da pasta, como o plano; `removed_bytes` é a
-  soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`). Sem medida, nada se
+  soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`), lido pelo DESCRITOR da raiz aberta (`fstatfs`; no Windows pelo volume do handle), nunca pelo caminho do ponto de montagem: se o disco for arrancado a medida falha em vez de vir de outro disco. Sem medida, nada se
   afirma sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode subir menos ou depois: os dois números são mostrados
   separados de propósito.
 

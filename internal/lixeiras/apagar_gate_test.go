@@ -49,7 +49,7 @@ func TestVolumeRecusadoChegaAZeroRemocoes(t *testing.T) {
 			defer func() { _ = root.Close() }()
 			_ = os.WriteFile(dir+"/.DS_Store", []byte("x"), 0o644)
 			fi, _ := root.Lstat(".DS_Store")
-			p := &Prepared{Volume: v, goos: "darwin", root: root, deps: Deps{remove: sp.remove, free: func(string) (uint64, error) { return 1, nil }},
+			p := &Prepared{Volume: v, goos: "darwin", root: root, deps: Deps{remove: sp.remove, free: func(*os.Root) (uint64, error) { return 1, nil }},
 				items: []Entry{{Raw: ".DS_Store", Name: ".DS_Store", Pattern: ".DS_Store", Category: CatLeftover, Origin: OriginMac, Kind: "arquivo", State: StateOK, Deletable: true, Items: 1, ident: fi}}}
 			res := p.Execute(context.Background())
 			if n := sp.calls.Load(); n != 0 || res.OK() || res.Items[0].Reason != LeftGate {

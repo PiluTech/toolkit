@@ -137,7 +137,7 @@ var errnoName = regexp.MustCompile(`^E[A-Z0-9]+$`)
 // violação, não importa o que ele faça (a lista por nome proibido deixava passar syscall.Write, Mkdirat, Utimes...). Só tipos,
 // constantes de erro e as chamadas de leitura que o pacote já usa.
 var sysAllowed = map[string]map[string]bool{
-	"syscall": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Errno": true, "Win32FileAttributeData": true,
+	"syscall": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Errno": true, "Win32FileAttributeData": true,
 		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
 	"golang.org/x/sys/unix": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Stat": true, "Lstat": true, "Fstat": true, "Errno": true},
 	"golang.org/x/sys/windows": {"Handle": true, "Errno": true, "GetFinalPathNameByHandle": true, "UTF16ToString": true,

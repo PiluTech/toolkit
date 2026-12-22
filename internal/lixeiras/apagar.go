@@ -447,7 +447,7 @@ func (p *Prepared) recheck(ctx context.Context) error {
 func (p *Prepared) Execute(ctx context.Context) *Result {
 	res := &Result{Volume: p.Volume}
 	free := p.deps.freeFn()
-	before, errBefore := free(p.Volume.Mount)
+	before, errBefore := free(p.root)
 	for _, e := range p.items {
 		it := ItemResult{Name: e.Name, Pattern: e.Pattern, Origin: e.Origin, Sub: textsafe.Line(e.Sub), PlannedItems: e.Items, PlannedBytes: e.Bytes}
 		switch {
@@ -470,7 +470,7 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		res.RemovedBytes += it.RemovedBytes
 	}
 	// o livre é MEDIDO antes e depois (a medida final não usa o contexto: roda também depois do Ctrl+C)
-	if after, err := free(p.Volume.Mount); err == nil && errBefore == nil {
+	if after, err := free(p.root); err == nil && errBefore == nil {
 		res.FreeBefore, res.FreeAfter, res.Measured = before, after, true
 	}
 	return res
