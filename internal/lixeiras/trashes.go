@@ -26,7 +26,7 @@ type subOpener interface {
 var errNoSub = errors.New("subpasta própria indisponível")
 
 func (t rootTree) OpenOwnSub(parent, name string, uid int) (Tree, fs.FileInfo, func() error, error) {
-	sub, sfi, err := openOwnSubRoot(t.r, t.mount, parent, name, uid)
+	sub, sfi, err := openOwnSubRoot(Deps{}, t.r, t.mount, parent, name, uid)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -34,7 +34,7 @@ func (t rootTree) OpenOwnSub(parent, name string, uid int) (Tree, fs.FileInfo, f
 }
 
 // openOwnSubRoot é o passo a passo descrito no topo do arquivo. Quem chama fecha a raiz devolvida.
-func openOwnSubRoot(r *os.Root, mount, parent, name string, uid int) (*os.Root, fs.FileInfo, error) {
+func openOwnSubRoot(d Deps, r *os.Root, mount, parent, name string, uid int) (*os.Root, fs.FileInfo, error) {
 	if mount == "" || parent == "" || !digits(name) || strings.ContainsAny(parent, "/\\") || strconv.Itoa(uid) != name {
 		return nil, nil, errNoSub
 	}
@@ -55,7 +55,7 @@ func openOwnSubRoot(r *os.Root, mount, parent, name string, uid int) (*os.Root, 
 	}
 	// o .Trashes que o CAMINHO do ponto de montagem alcança tem de ser o mesmo que a raiz aberta vê (ponto de montagem trocado por
 	// um link para outra pasta do mesmo dispositivo não passa)
-	if afi, err := os.Lstat(filepath.Join(mount, parent)); err != nil || !os.SameFile(pfi, afi) {
+	if afi, err := os.Lstat(filepath.Join(mount, parent)); err != nil || !d.same()(pfi, afi) {
 		return nil, nil, errNoSub
 	}
 	abs := filepath.Join(mount, parent, name)
@@ -69,6 +69,9 @@ func openOwnSubRoot(r *os.Root, mount, parent, name string, uid int) (*os.Root, 
 	if own, ok := sysOwner(sfi); !ok || own != uid {
 		return nil, nil, errNoSub
 	}
+	if d.beforeOpen != nil {
+		d.beforeOpen(r, name)
+	}
 	sub, err := os.OpenRoot(abs)
 	if err != nil {
 		return nil, nil, err
@@ -77,17 +80,17 @@ func openOwnSubRoot(r *os.Root, mount, parent, name string, uid int) (*os.Root, 
 		_ = sub.Close()
 		return nil, nil, err
 	}
+	// com o descritor aberto: a subpasta pelo caminho é a mesma (arquivo, ModTime e tipo) e o .Trashes continua o mesmo
 	st, err := sub.Stat(".")
-	if err != nil || !os.SameFile(st, sfi) {
-		return fail(errNoSub)
-	}
-	// depois de aberta, o .Trashes e a subpasta têm de continuar sendo os que foram conferidos
-	pfi2, err := r.Lstat(parent)
-	if err != nil || !os.SameFile(pfi, pfi2) {
+	if err != nil {
 		return fail(errNoSub)
 	}
 	sfi2, err := os.Lstat(abs)
-	if err != nil || !os.SameFile(sfi, sfi2) {
+	if err != nil || verifyOpened(d.same(), sfi, st, sfi2) != nil {
+		return fail(errNoSub)
+	}
+	pfi2, err := r.Lstat(parent)
+	if err != nil || kindOf(pfi2) != "pasta" || !d.same()(pfi, pfi2) {
 		return fail(errNoSub)
 	}
 	return sub, sfi, nil

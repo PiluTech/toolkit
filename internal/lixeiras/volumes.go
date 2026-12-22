@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -32,7 +33,9 @@ type Deps struct {
 	// beforeOpen roda entre o Lstat de uma pasta e o OpenRoot dela (só teste): é a janela em que um atacante trocaria a pasta
 	// por um link.
 	beforeOpen func(parent *os.Root, name string)
-	scanRoot   func(ctx context.Context, t Tree, o Options) (RootScan, error)
+	// sameFile troca o os.SameFile (só teste): o dublê que sempre diz "igual" força o reaproveitamento de inode do ext4.
+	sameFile func(a, b fs.FileInfo) bool
+	scanRoot func(ctx context.Context, t Tree, o Options) (RootScan, error)
 }
 
 func (d Deps) readFile(p string) ([]byte, error) {

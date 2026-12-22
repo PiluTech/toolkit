@@ -16,7 +16,7 @@ import (
 // apagar.go é o ÚNICO arquivo do pacote que apaga, e só com o Remove do *os.Root (contrato_test.go). Regras (docs/lixeiras.md):
 //
 //   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto. Cada pasta é aberta como uma raiz própria
-//     (os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
+//     (openVerified, que usa os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
 //     apagam os nomes de UM componente, cada um depois do seu Lstat. O os.Root impede sair do volume, mas SEGUE link que fica
 //     dentro dele: por isso um link trocado no lugar de uma pasta é pego pelo SameFile, nunca seguido.
 //   - Link simbólico, junção e ponto de reanálise: remove-se o próprio link. Outro dispositivo dentro: não desce, não apaga.
@@ -311,6 +311,76 @@ func (p *Prepared) Rescan(ctx context.Context) (changed bool, err error) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Abrir uma pasta com a identidade provada
+
+// sameFn compara duas identidades de arquivo (os.SameFile; o teste troca por um dublê que SEMPRE diz "igual", para forçar o
+// reaproveitamento de inode que o ext4 faz de verdade).
+type sameFn func(a, b fs.FileInfo) bool
+
+func (d Deps) same() sameFn {
+	if d.sameFile != nil {
+		return d.sameFile
+	}
+	return os.SameFile
+}
+
+var errChanged = errors.New("a pasta mudou entre a leitura e a abertura")
+
+// verifyOpened é a conferência feita COM O DESCRITOR AINDA ABERTO (com ele aberto o inode não pode ser reaproveitado por outra
+// pasta): before é o Lstat de antes de abrir, st o Stat(".") do descritor e after o Lstat do NOME de novo. O nome tem de ser
+// pasta de verdade (nem link, nem junção/ponto de reanálise), os três têm de ser o mesmo arquivo e ter o MESMO ModTime. O
+// ModTime pega a pasta apagada e recriada que herdou o mesmo inode (o ext4 faz isso logo em seguida): o SameFile sozinho dá "igual".
+//
+// O programa não muda o ModTime entre as leituras (só lê e, depois da conferência, apaga DENTRO da pasta). Limite que sobra:
+// FAT/exFAT guardam o tempo com resolução de 2 s (e inode sintético): uma pasta recriada com o mesmo inode na mesma janela de 2 s
+// não é percebida por este teste (docs/lixeiras.md).
+func verifyOpened(same sameFn, before, st, after fs.FileInfo) error {
+	if before == nil || st == nil || after == nil || !st.IsDir() || kindOf(after) != "pasta" {
+		return errChanged
+	}
+	if !same(before, st) || !same(after, st) {
+		return errChanged
+	}
+	if !st.ModTime().Equal(before.ModTime()) || !after.ModTime().Equal(before.ModTime()) {
+		return errChanged
+	}
+	if bd, ok := deviceOf(before); ok {
+		if ad, ok := deviceOf(after); !ok || ad != bd {
+			return errChanged
+		}
+	}
+	return nil
+}
+
+// openVerified abre parent/name como raiz própria e só a devolve se verifyOpened passar. É o ÚNICO jeito de descer numa pasta
+// (usado pela pasta de topo, por cada subpasta e pelo .Trashes/<uid>). O OpenRoot SEGUE link que fica dentro da raiz: sem esta
+// conferência, um link trocado no lugar da pasta faria o apagar entrar na pasta do alvo.
+func openVerified(d Deps, parent *os.Root, name string, before fs.FileInfo) (*os.Root, error) {
+	if d.beforeOpen != nil {
+		d.beforeOpen(parent, name) // a janela em que um atacante trocaria a pasta (só teste)
+	}
+	sub, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	st, err := sub.Stat(".")
+	if err != nil {
+		_ = sub.Close()
+		return nil, err
+	}
+	after, err := parent.Lstat(name)
+	if err != nil {
+		_ = sub.Close()
+		return nil, fmt.Errorf("%w: %w", errChanged, err)
+	}
+	if err := verifyOpened(d.same(), before, st, after); err != nil {
+		_ = sub.Close()
+		return nil, err
+	}
+	return sub, nil
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Executar
 
 func (d Deps) rm(r *os.Root, name string) error {
@@ -419,7 +489,7 @@ func (p *Prepared) removeFileEntry(e Entry, it *ItemResult, t *tally) {
 		skip(it, LeftError, err)
 		return
 	}
-	if kindOf(fi) != "arquivo" || !os.SameFile(fi, e.ident) {
+	if kindOf(fi) != "arquivo" || !p.deps.same()(fi, e.ident) || fi.Size() != e.ident.Size() || !fi.ModTime().Equal(e.ident.ModTime()) {
 		skip(it, LeftChanged, nil)
 		return
 	}
@@ -436,24 +506,17 @@ func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
 		skip(it, LeftError, err)
 		return
 	}
-	if kindOf(fi) != "pasta" || !os.SameFile(fi, e.ident) || (t.rootKnown && !sameDev(fi, t.rootDev)) {
+	if kindOf(fi) != "pasta" || !p.deps.same()(fi, e.ident) || !fi.ModTime().Equal(e.ident.ModTime()) || (t.rootKnown && !sameDev(fi, t.rootDev)) {
 		skip(it, LeftChanged, nil)
 		return
 	}
-	if p.deps.beforeOpen != nil {
-		p.deps.beforeOpen(p.root, e.Raw)
-	}
-	sub, err := p.root.OpenRoot(e.Raw)
+	sub, err := openVerified(p.deps, p.root, e.Raw, fi)
 	if err != nil {
-		skip(it, LeftError, err)
-		return
-	}
-	// o descritor aberto TEM de ser a pasta que o Lstat viu: se o nome virou um link para outra pasta do volume (o os.Root
-	// segue link que fica dentro dele), o SameFile pega aqui e nada dentro é tocado.
-	st, err := sub.Stat(".")
-	if err != nil || !os.SameFile(st, fi) {
-		_ = sub.Close()
-		skip(it, LeftChanged, nil)
+		if errors.Is(err, errChanged) {
+			skip(it, LeftChanged, nil)
+		} else {
+			skip(it, leftCode(err), err)
+		}
 		return
 	}
 	t.empty(sub, "", 0)
@@ -478,13 +541,13 @@ func (p *Prepared) emptyOwnTrashes(e Entry, it *ItemResult, t *tally) {
 		skip(it, LeftGate, errors.New("subpasta própria inválida"))
 		return
 	}
-	sub, sfi, err := openOwnSubRoot(p.root, p.Volume.Mount, parent, name, uid)
+	sub, sfi, err := openOwnSubRoot(p.deps, p.root, p.Volume.Mount, parent, name, uid)
 	if err != nil {
 		skip(it, LeftChanged, err)
 		return
 	}
 	defer func() { _ = sub.Close() }()
-	if !os.SameFile(sfi, e.ident) {
+	if !p.deps.same()(sfi, e.ident) || !sfi.ModTime().Equal(e.ident.ModTime()) {
 		skip(it, LeftChanged, nil)
 		return
 	}
@@ -575,17 +638,13 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 			t.addLeft(rel+n, LeftDepth, nil)
 			continue
 		}
-		if t.deps.beforeOpen != nil {
-			t.deps.beforeOpen(dir, n)
-		}
-		child, err := dir.OpenRoot(n)
+		child, err := openVerified(t.deps, dir, n, fi)
 		if err != nil {
-			t.addLeft(rel+n, leftCode(err), err)
-			continue
-		}
-		if st, err := child.Stat("."); err != nil || !os.SameFile(st, fi) {
-			_ = child.Close()
-			t.addLeft(rel+n, LeftChanged, nil)
+			if errors.Is(err, errChanged) {
+				t.addLeft(rel+n, LeftChanged, nil)
+			} else {
+				t.addLeft(rel+n, leftCode(err), err)
+			}
 			continue
 		}
 		before := t.leftMore + len(t.left)

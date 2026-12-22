@@ -201,6 +201,20 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    sair do volume, mas **segue link que fica dentro dele**: por isso cada pasta é aberta como uma raiz própria (`OpenRoot`), o descritor aberto
    é comparado com o que o `Lstat` viu (`os.SameFile`) e só então se apagam nomes de **um** componente, cada um depois do seu `Lstat`.
    Pasta trocada por link entre o `Lstat` e o `OpenRoot` = "mudou": nada dentro é tocado (teste com gancho nessa janela).
+   **`SameFile` sozinho não basta (achado no CI do Linux):** o ext4 entrega o inode de uma pasta recém-apagada à pasta criada logo depois,
+   então "apagar a pasta e criar `alvo/` + um link `a -> alvo`" dá `SameFile` verdadeiro entre o `Lstat` de antes e o descritor aberto. Por isso
+   há UMA função (`openVerified`, usada pela pasta de topo, por cada subpasta e pelo `.Trashes/<uid>`) que, **com o descritor ainda
+   aberto** (aberto, o inode não pode ser reaproveitado), refaz o `Lstat` do NOME (tem de ser pasta de verdade: nem link, nem
+   junção/ponto de reanálise), exige `SameFile` do nome e do `Lstat` de antes com o `Stat(".")` do descritor, o mesmo dispositivo e o
+   **mesmo `ModTime`** (pega a pasta recriada com o mesmo inode). Na pasta de topo o `ModTime` também é comparado com o do plano
+   (arquivo da lista: `SameFile` + tamanho + `ModTime`). O programa só lê entre as duas leituras (apaga só DENTRO da pasta, depois de
+   conferir), então não muda o `ModTime` que confere; qualquer mudança de verdade na pasta (alguém pôs ou tirou um arquivo) vira "mudou" e o
+   plano é mostrado de novo. Testes: o teste real do Linux (`TestApagarSubpastaTrocadaPorLinkInternoNaoSegue`) e `apagar_inode_test.go`, que
+   força o reaproveitamento com um dublê de `SameFile` que sempre diz "igual" (falha no Mac sem a correção), nos três lugares.
+   **O que ainda sobra da janela:** (a) FAT/exFAT guardam o tempo com resolução de 2 s e inode sintético: uma pasta apagada e recriada na
+   MESMA janela de 2 s, com o mesmo inode, não é percebida (o nome ainda tem de ser pasta de verdade, e link ou junção são pegos); (b) a
+   conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
+   apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: volume do
