@@ -118,6 +118,13 @@ func entryLine(e Entry, l diagfmt.Lang) string {
 		size = fmt.Sprintf(" · %s · %s", n, diagfmt.Bytes(uint64(max64(e.Bytes, 0)), false, l))
 	}
 	what := fmt.Sprintf("%s · %s", categoryText(e.Category, l), originText(e.Origin))
+	state := entryState(e, l)
+	return fmt.Sprintf("%s  [%s]%s%s", e.Name, what, size, state)
+}
+
+// entryState é o porquê (com " · " na frente) de uma entrada não vir marcada ou não ser apagável; "" = sem ressalva.
+func entryState(e Entry, l diagfmt.Lang) string {
+	T := func(pt, en, es string) string { return diagfmt.T(l, pt, en, es) }
 	state := ""
 	switch {
 	case e.State == StateIgnored:
@@ -142,7 +149,12 @@ func entryLine(e Entry, l diagfmt.Lang) string {
 	case !e.DefaultMarked:
 		state = " · " + T("desmarcada por padrão", "unchecked by default", "desmarcada por defecto")
 	}
-	return fmt.Sprintf("%s  [%s]%s%s", e.Name, what, size, state)
+	return state
+}
+
+// EntryNote é entryState sem o " · " da frente, para as telas: o motivo de a entrada não vir marcada ou não ser apagável.
+func EntryNote(e Entry, l diagfmt.Lang) string {
+	return strings.TrimPrefix(entryState(e, l), " · ")
 }
 
 func whyText(why string, l diagfmt.Lang) string {

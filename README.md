@@ -122,6 +122,14 @@ etapa falhar depois da retomada, ele para e reporta, sem entrar em loop de reboo
 Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato completo em
 [docs/receitas.md](docs/receitas.md).
 
+## Lixeiras de SSD e pendrive
+
+`toolkit lixeiras` (e a aba "Lixeiras de discos externos" da TUI, em Máquina) acha as lixeiras e os restos de sistema que Windows e macOS
+deixam na raiz de um SSD externo, pendrive ou cartão (`$RECYCLE.BIN`, `.Trashes`, `.Trash-1000`, `.DS_Store`…) e mostra quanto ocupam. Para
+apagar (`toolkit lixeiras limpar` ou a aba) você vê o plano e **digita o nome do disco**. **Apagar é permanente: não vai para outra lixeira e não
+há como desfazer.** Listar funciona nos três sistemas; **apagar foi testado em disco virtual no macOS e ainda não em disco real no Windows e no Linux**
+(a função e a confirmação são as mesmas nos três sistemas; leia o plano com cuidado antes de digitar o nome do disco).
+
 ## O que o toolkit não faz
 
 - **Não ativa nem contorna licenciamento.** Nada de ativadores de Windows ou Office, cracks ou
@@ -132,6 +140,9 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
   versão fixada e com hash conferido.
 - **Não roda a TUI inteira como root.** No Linux e no macOS, o `sudo` vai só nos comandos que precisam.
   No Windows, o toolkit pede elevação (UAC) só quando algo escolhido exige admin.
+- **Não apaga fora do que você escolheu, nem no disco do sistema.** As lixeiras de SSD e pendrive (`toolkit lixeiras`)
+  só valem em disco externo provado, só nas pastas de uma lista fechada na raiz do volume e nunca no que só é mostrado
+  (ex.: `System Volume Information`). Detalhes em [docs/lixeiras.md](docs/lixeiras.md).
 - **Não grava segredos no log.** Tokens como o `GITHUB_TOKEN` são mascarados.
 
 ## Documentação
@@ -140,6 +151,7 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
 - [docs/decisoes.md](docs/decisoes.md): as decisões tomadas sobre a proposta, uma por linha.
 - [docs/catalogo.md](docs/catalogo.md): formato do catálogo de apps.
 - [docs/receitas.md](docs/receitas.md): formato das receitas e ciclo de reboot e retomada.
+- [docs/lixeiras.md](docs/lixeiras.md): `toolkit lixeiras`, o que apaga, o que nunca apaga e a aba da TUI.
 - [CONTRIBUTING.md](CONTRIBUTING.md): como adicionar um app ou uma receita.
 - [SECURITY.md](SECURITY.md): como reportar uma vulnerabilidade.
 - [docs/briefing.md](docs/briefing.md) e [docs/proposta.md](docs/proposta.md): pedido original e

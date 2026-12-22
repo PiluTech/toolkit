@@ -1,7 +1,8 @@
 # `toolkit lixeiras`: lixeiras e restos de sistema em SSD externo e pendrive
 
-> **Estado:** PR 2 de 3 (decisão do Paulo, 2026-12-21). O PR 1 acha e lista (`toolkit lixeiras`, só leitura); o PR 2 acrescenta o apagar pela
-> linha de comando (`toolkit lixeiras limpar`, seção "Apagar" abaixo). Nada aqui monta, ejeta ou eleva. A aba da TUI vem no PR 3. Como a regra do projeto é "nada só na CLI", **nenhuma release sai antes do PR 3**.
+> **Estado:** PR 3 de 3 (decisão do Paulo, 2026-12-21). O PR 1 acha e lista (`toolkit lixeiras`, só leitura); o PR 2 apaga pela linha de
+> comando (`toolkit lixeiras limpar`, seção "Apagar"); o PR 3 traz a aba da TUI (seção "A aba da TUI") e tira os dois comandos do `Hidden`.
+> Nada aqui monta, ejeta ou eleva. Com o PR 3 a regra "nada só na CLI" está cumprida; **tag e release são decisão do Paulo**.
 > O nome do comando é provisório (uma constante só, `lixeirasCommand` em `internal/cli/lixeiras.go`).
 
 ## Para que serve
@@ -113,6 +114,11 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 
 ## Limites honestos (aparecem como nota no resultado)
 
+- **Apagar foi testado em disco virtual no macOS (imagens criadas e desanexadas pelo teste) e AINDA NÃO em disco real no Windows e no Linux.**
+  Esta ressalva vive SÓ na documentação (aqui e no README): a função aparece normal nos três sistemas, e o plano, a confirmação digitada e todas as
+  travas são exatamente os mesmos (testado: o plano e a confirmação saem iguais em macOS, Linux e Windows, nos três idiomas). A lista A VERIFICAR em VM
+  continua valendo.
+
 - **NTFS no macOS é só leitura** (sem driver de terceiros): as pastas aparecem, mas não são apagáveis ali. O toolkit não instala driver nem
   contorna. Apague pelo Windows ou pelo Linux.
 - **Volume montado somente leitura:** mostra, nunca marca como apagável.
@@ -125,7 +131,7 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 
 ## Uso
 
-O comando está **oculto da ajuda** (`Hidden`) até o PR 3: continua executável por nome, mas não aparece em `toolkit --help`.
+`toolkit lixeiras` e `toolkit lixeiras limpar` aparecem em `toolkit --help` (ajuda em pt/en/es).
 
 ```
 toolkit lixeiras                       lista (texto, pt-BR/en/es por TOOLKIT_LANG/LANG)
@@ -166,7 +172,7 @@ teste passa a conhecer a única exceção (ver "Apagar").
 
 ## Apagar: `toolkit lixeiras limpar` (PR 2)
 
-O comando segue `Hidden` até o PR 3. Apaga **de vez** (não move para outra lixeira).
+Apaga **de vez** (não move para outra lixeira).
 
 ```
 toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--sim] [--json]
@@ -178,7 +184,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   `.Trash` sem prova no conteúdo nunca entram. `--dry-run` mostra e não apaga.
 - **Confirmação:** digitada, com o **nome do volume como exibido**. Rótulo vazio, com caractere não imprimível ou repetido em outro
   candidato (`NO NAME`) não identifica o volume: vale o ponto de montagem. `--sim` substitui a digitação e **só junto de `--volume`**.
-  Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura.
+  Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura. Rótulo só de espaços (inclusive espaços Unicode)
+  também não identifica o volume. A confirmação e o resumo do plano dizem **"Não há como desfazer."** (pt/en/es).
 - **O plano vale por pouco tempo:** depois da confirmação o volume é aberto, a identidade provada e a raiz lida de novo. Se uma pasta foi
   trocada (identidade e `ModTime`: `SameFile` sozinho não percebe pasta recriada que herdou o inode) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
   novo (até 3 vezes). Com `--sim` não há a quem mostrar: **recusa com código ≠ 0**.
@@ -187,11 +194,11 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   bloqueada aparecem com o motivo (texto e `blocked` no `--json`). "Nada marcado para apagar" com código 0 só vale quando a leitura foi
   completa. Falha da listagem (`skipped`), lista incompleta ou qualquer recusa de um volume pedido por `--volume` saem com código ≠ 0.
 - **Saída:** código ≠ 0 se algo ficou, falhou, foi interrompido ou o plano mudou com `--sim`. Ctrl+C num volume mostra o parcial e **não
-  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: para entre
-  itens (e a cada 64 nomes dentro de uma pasta) e mostra o parcial.
+  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: o primeiro (ou SIGTERM, ou SIGHUP: os três iguais) para **a cada
+  item** e mostra o parcial; o **segundo encerra o processo na hora** (código 130).
 - **Relatório:** por pasta o que saiu, o que ficou e por quê (`permissao`, `outro-ponto`, `mudou`, `nao-vazia`, `profundidade`, `erro`,
   `interrompido`), os itens e bytes removidos (`removed_items` conta o que havia **dentro** da pasta, como o plano; `removed_bytes` é a
-  soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`). Sem medida, nada se
+  soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`), lido pelo DESCRITOR da raiz aberta (`fstatfs`; no Windows pelo volume do handle), nunca pelo caminho do ponto de montagem: se o disco for arrancado a medida falha em vez de vir de outro disco. Sem medida, nada se
   afirma sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode subir menos ou depois: os dois números são mostrados
   separados de propósito.
 
@@ -217,7 +224,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
-   inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: volume do
+   inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
+   sistema (`%SystemDrive%`, padrão `C:`) são recusados pelo próprio caminho; volume do
    sistema, interno, rede, imagem, EFI/Recovery, não montado, sem UUID, truncado, incompleto, somente leitura ou NTFS no macOS chegam a
    **zero** chamadas de `Remove` (`TestVolumeRecusadoChegaAZeroRemocoes`, cada um por vez).
 3. **Link simbólico, junção e ponto de reanálise:** remove-se o próprio link, sem seguir. **Outro dispositivo dentro:** a leitura já marca a
@@ -228,7 +236,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    sem link), com a identidade amarrada: `.Trashes` e `<uid>` são pastas comuns no mesmo dispositivo, `<uid>` é do uid de quem roda, o
    descritor aberto é o arquivo que o `Lstat` viu, e depois de aberto os dois continuam os mesmos. O **item** passa a ser o conteúdo dela
    (`sub` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de outros
-   usuários, que o toolkit não vê nem apaga. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
+   usuários, que o toolkit não vê nem apaga. **Ao contrário**, o `.Trashes` **legível** (exFAT/FAT, sem o modo 1333 do Finder) é apagado
+   por inteiro, e isso inclui as pastas de outros usuários do Mac que usaram o disco: o plano diz isso. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
    **Linux:** só `.Trash-<uid>` do próprio uid vem marcada; a de outro usuário fica `outro-usuario` e não apagável. No macOS e no Windows,
    onde o dono não faz sentido para esse nome, vale a regra de antes.
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
@@ -239,10 +248,18 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
 
 ### Contrato (testado em `contrato_test.go`)
 
-Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `syscall.Unlink`, `Mount()`...), e
-dos imports `os/exec`, `net`, `net/http`, `os/signal`, `reflect`, `unsafe`. A **única** abertura: `Remove` do `*os.Root`, só em
-`apagar.go`, nunca `os.Remove`. `TestContratoAutoteste` roda o verificador sobre trechos violadores e confere que ele pega cada um. O
-Ctrl+C (`os/signal`) fica na CLI.
+Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `Mount()`, `os.StartProcess`,
+`f.Write`/`WriteAt`/`WriteString`/`Pwrite`, `Exec`/`ForkExec`/`Syscall`, `os.FindProcess`/`Kill`/`Signal`...). Os **imports** também são por lista
+PERMITIDA (`allowedImports`): qualquer pacote fora dela (um exec de fora como `golang.org/x/sys/execabs`, rede, `reflect`, `unsafe`) é
+violação; import com ponto e `import "C"` são sempre recusados; apelido de `os` é resolvido como o de `syscall`. O que vai ao runner é
+conferido no pacote inteiro: `run(ctx, cmd, ...)` só com `diskutil`/`lsblk`, `.Run` só pelo `exec.ReadOnlyRunner`, `LookPath` só de
+`lsblk`, e literal `exec.Cmd` sem comando de fora nem `Elevate`. **`syscall` e `golang.org/x/sys` (unix, windows) funcionam por lista PERMITIDA**, não por lista de nomes
+proibidos: qualquer nome desses pacotes fora da lista (tipos `Stat_t`/`Statfs_t`/`Errno`, constantes de erro `E*`, e só as chamadas de
+leitura que o pacote já usa: `Statfs`, `GetFileInformationByHandle`, `GetFinalPathNameByHandle`, `GetDiskFreeSpaceEx`...) é violação, com
+apelido de import ou não (import com ponto também é recusado). A **única** abertura: `Remove` do `*os.Root`, só em `apagar.go`, nunca
+`os.Remove`. `TestContratoAutoteste` roda o verificador sobre trechos violadores (`syscall.Write`, `Syscall`, `RawSyscall`,
+`unix.Mkdirat`/`Symlinkat`/`Utimes`/`Fchmodat`, `syscall.Exec`/`ForkExec`, `os.StartProcess`, `f.Write`...) e confere que ele pega cada
+um. O Ctrl+C (`os/signal`) fica na CLI.
 
 ### Testes do apagar
 
@@ -268,6 +285,141 @@ Ctrl+C (`os/signal`) fica na CLI.
    propriedade", e o quanto o livre sobe em APFS com snapshots.
 4. NTFS no macOS (só leitura): recusa com motivo, não testado com disco NTFS real.
 
-## Próximos PRs
+## A aba da TUI: "Lixeiras de discos externos" (PR 3)
 
-- **PR 3:** aba na TUI com a mesma capacidade (plano, confirmação digitada, relatório). Só então sai release.
+Área **Máquina**, depois de Otimização; o Início tem o objetivo "Limpar lixeiras de SSD e pendrive". É a mesma capacidade da CLI, com os
+mesmos componentes e teclas das outras abas de limpeza (`keys.go` é a legenda única), sem visual novo. Só o corpo da aba é pt/en/es
+(`TOOLKIT_LANG`/`LANG`); o título da seção e a barra de teclas seguem em pt como em todas as abas (o `Title()` fixo é o que o Início usa para achar a seção).
+
+**Passos:** 1. discos (os recusados aparecem esmaecidos, com o motivo) → 2. pastas achadas (nome, qual sistema, itens, tamanho; o que é só
+mostrar não marca) → 3. marcar/desmarcar (`espaço`; `b` = só as lixeiras; `t` = tudo que dá) → 4. `p` mostra o plano (só leitura) →
+5. `r` abre a confirmação: resumo, "Não há como desfazer." e **digitar o nome do disco** (o mesmo `ConfirmToken` da CLI) → 6. progresso →
+7. resultado com o espaço livre medido e o que ficou, com o motivo.
+
+**Nenhuma tecla única apaga.** Na confirmação toda tecla vira texto do campo (inclusive `s`, `y`, `q`, números); `Enter` só apaga com o nome
+exatamente igual; `Esc` cancela e o campo volta vazio; `Ctrl+U` limpa. A tela não apaga nada por conta própria e não afrouxa nenhum portão: ela usa
+`PrepareBy`/`Rescan`/`Execute` do pacote (a tela escolhe entrada por entrada com `EntryKey`, e `SelectBy` nunca marca o que `Markable` recusa).
+Depois do nome, o backend reabre o volume (portões e identidade refeitos), compara com o plano que a pessoa viu (`SameSelection`) e, se mudou,
+**mostra o plano de novo** e pede o nome outra vez (até 3 rodadas; depois recusa). O plano é de uso único (ID opaco). Nenhum descritor de volume
+fica aberto enquanto a pessoa digita.
+
+**Ctrl+C:** durante o apagar o primeiro cancela o contexto (checado a cada item; o item atual termina e o relatório mostra o que ficou); o segundo
+sai na hora. **Sinais na TUI (SIGINT, SIGTERM, SIGHUP; SIGINT como sinal, `kill -INT`, e não como tecla)** valem como o primeiro Ctrl+C: o
+`tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM como `Quit`) e NÃO morre com o cancelamento do ctx que o `main` faz em SIGINT
+(`signal.NotifyContext`): esse cancelamento vira um SIGINT tratado como os outros (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal
+cancela **entre os itens**, o `Run` **espera o Execute terminar (até 10 s)**, restaura a tela, imprime o **relatório parcial** no terminal e sai com
+**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`) e a mensagem não fala em
+relatório (só fala quando ele existe). SIGHUP (o terminal se foi): cancela entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento
+(outras abas, ou a leitura dos discos) o sinal sai como sempre; Ctrl+C como tecla e SIGINT na CLI continuam como estavam.
+**Segundo sinal (INT, TERM ou HUP, em qualquer mistura) durante a espera é engolido**: nunca há `os.Exit` com a TUI aberta (o terminal ficaria em
+alt-screen/raw). O prazo de 10 s é a saída garantida e passa pelo `Run`, que restaura o terminal. Só na **CLI sem TUI** o segundo sinal encerra na
+hora (código 130, `lixSignals`); a TUI não usa esse tratador.
+**Motivo da interrupção:** "Interrompido (Ctrl+C)" só para a tecla; sinal diz "Interrompido pelo sistema" (pt/en/es), na faixa e no relatório
+impresso (`tui.ErrLixSignal` como causa do cancelamento, `Result.BySystem`; na CLI SIGTERM/SIGHUP são "pelo sistema" e SIGINT segue "(Ctrl+C)").
+Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM e INT+TERM; terminal
+restaurado e relatório parcial impresso em todos).
+
+**Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
+"o disco não está mais lá", nada foi apagado; DURANTE o apagar, o relatório parcial (o que saiu e o que ficou) continua na tela e a lista relida só aparece ao fechá-lo), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›
+Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`Esc`), 80x24, 60x16 (testado pelo Model inteiro) e sem cor (`NO_COLOR`).
+
+```
+ [0 Máquina › Lixeiras de discos externos]                               v0.5.0
+────────────────────────────────────────────────────────────────────────────────
+ LIXEIRAS DE DISCOS EXTERNOS · 2 disco(s)
+ > ✓ SSD (/Volumes/SSD) · EXFAT · USB · disk5 · 3 pasta(s) apagável(is)
+   - Macintosh HD (/) · recusado: é o volume do sistema
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ mover  Enter abrir  c ler de novo  ? ajuda  q sair
+```
+
+```
+ SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
+ marcados: 2 · 340 MB
+ » Nota do volume.
+ > [x] $RECYCLE.BIN  [lixeira · Windows] · 12 itens · 340 MB
+   [x] .Trashes  [lixeira · macOS] · 3 itens · 5 KB
+   [ ] .DS_Store  [resto de sistema · macOS] · 1 item · 6,1 KB
+   [-] System Volume Information  [só mostrar · Windows] · 2 itens · 100 B · só…
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ mover  espaço marcar  p ver plano  r remover…  b básico  ? ajuda  q sair
+```
+
+```
+ APAGAR DE VEZ AS PASTAS MARCADAS?
+ SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há como desfazer.
+
+ Volume: SSD (/Volumes/SSD)
+   Será apagado de vez:
+    - $RECYCLE.BIN
+   ! Não há como desfazer.
+
+ >[ Cancelar ]<   ( Apagar de vez: digite o nome )
+
+ Digite o nome do disco para apagar de vez, ou Esc para cancelar:
+ > ssd▏
+   nome do disco: SSD (maiúsculas e minúsculas contam)
+ ! O texto não confere com o nome do disco: nada foi apagado.
+────────────────────────────────────────────────────────────────────────────────
+ O texto não confere com o nome do disco: nada foi apagado.
+ digite o nome do disco  Enter apaga (só se igual)  Esc cancela  Ctrl+C sair
+```
+
+```
+ ✓ Apagado: 3 itens · 1,0 KB                                         [x] fechar
+ RESULTADO DO APAGAR
+ Volume: SSD
+   [ok] $RECYCLE.BIN: apagado por inteiro
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ rolar  Esc voltar  ? ajuda  q sair
+```
+
+Mais telas (80x16, sem cor; o cabeçalho sem cor põe o nome do disco em MAIÚSCULAS, mas a comparação é a do nome real, com caixa):
+
+```
+ LIXEIRAS DE DISCOS EXTERNOS · 0 disco(s)
+ Nenhum SSD externo, pendrive ou cartão encontrado. Ligue o disco e tecle c para
+   ler de novo.
+```
+
+```
+ SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
+ marcados: 0 · 0 B
+ » O macOS recusou a operação em alguma pasta (EPERM). Em Ajustes do Sistema ›
+   Privacidade e Segurança, libere o Terminal em "Volumes removíveis".
+ Nenhuma lixeira nem resto da lista fechada na raiz deste disco.
+```
+
+```
+ ~ Apagando… Ctrl+C para parar.
+ Ctrl+C para (2x sai)
+```
+
+Confirmação em 60x16 (o corpo rola; o campo e o nome esperado nunca somem):
+
+```
+ APAGAR DE VEZ AS PASTAS MARCADAS?
+ SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há
+   como desfazer.
+ ↓ mais 4 linhas
+ >[ Cancelar ]<   ( Apagar de vez: digite o nome )
+ Digite o nome do disco para apagar de vez, ou Esc para
+   cancelar:
+ > ssd▏
+   nome do disco: SSD (maiúsculas e minúsculas contam)
+```
+
+Enquanto o campo está aberto a barra de teclas não oferece `?` nem `q` (são letras do nome): só "digite o nome do disco, Enter, Esc, Ctrl+C sair"
+(`tui.KeyTailer`). Durante o apagar a aba mostra o estado "Apagando…"; o resultado (o que saiu e o que ficou, com o motivo) vem de uma vez no fim,
+sem barra de progresso por item.
+
+**Testes da aba:** `internal/tui/lixeiras_tab_test.go` e `lixeiras_model_test.go` (backend falso; o Model inteiro, inclusive que `q` e números não
+saem com o campo aberto e o Ctrl+C em duas etapas), `internal/cli/tui_lixeiras_test.go` (backend sobre `PrepareBy` falso, plano que mudou, disco
+que saiu, Model de ponta a ponta), `internal/lixeiras/selectby_test.go` e, **numa imagem de disco criada e desanexada pelo próprio teste**,
+`internal/lixeiras/tui_real_darwin_test.go` (`TOOLKIT_REAL_VOLUME_TEST=1`, pelo build-slot e FORA do sandbox): lê, abre o disco, tenta sem o
+nome (nada sai) e com o nome (as pastas saem; as sentinelas ficam iguais). Só nos testes (`export_test.go`) a listagem aceita a imagem; não há flag nem variável para isso.
+
+## A VERIFICAR em máquina real (aba)
+
+Windows com pendrive real, Linux com pendrive real, macOS com SSD real e com NTFS, a permissão "Volumes removíveis" de verdade e snapshots APFS.
+Nada disso foi exercitado fora de imagem virtual (macOS) e dados sintéticos.

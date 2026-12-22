@@ -131,7 +131,7 @@ func readValue(dec *xml.Decoder, se xml.StartElement, depth int) (any, error) {
 
 // text lê o texto até o fim do elemento corrente.
 func text(dec *xml.Decoder) (string, error) {
-	var b strings.Builder
+	var b []byte
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -142,9 +142,9 @@ func text(dec *xml.Decoder) (string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.CharData:
-			b.Write(t)
+			b = append(b, t...)
 		case xml.EndElement:
-			return b.String(), nil
+			return string(b), nil
 		case xml.StartElement:
 			return "", errors.New("plist: elemento dentro de texto")
 		}

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/PiluTech/toolkit/internal/diagfmt"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
@@ -27,12 +29,13 @@ func helpAreas(t *testing.T) []AreaDef {
 	otim.SetAnimations(&fakeAnim{info: animSample(), plan: AnimPlan{Text: animPlanText, Pending: 1}})
 	inicio := NewInicioTab(th, "Início", "Iníc", "O que você quer fazer?", []InicioItem{{Title: "Instalar apps", Desc: "d", Tag: "✓", Area: 1, Section: 0, Dest: "Apps"}})
 	rede := newNet(&fakeNet{rep: netReport()})
+	lix := newLix(t, &fakeLix{info: lixSample(), plan: lixPlanSample()}, diagfmt.PT)
 	execs := NewLogTab(th, "")
 	execs.SetNames("Execuções", "Exec", "detalhes")
 	return []AreaDef{
 		{Key: "inicio", Title: "Início", Short: "Iníc", Tabs: []Tab{inicio}},
 		{Key: "instalar", Title: "Instalar", Short: "Inst", Tabs: []Tab{apps, rec}},
-		{Key: "maquina", Title: "Máquina", Short: "Máq", Tabs: []Tab{diag, nat, otim}},
+		{Key: "maquina", Title: "Máquina", Short: "Máq", Tabs: []Tab{diag, nat, otim, lix}},
 		{Key: "seguranca", Title: "Segurança", Short: "Seg", Tabs: []Tab{priv}},
 		{Key: "rede", Title: "Rede", Short: "Rede", Tabs: []Tab{rede}},
 		{Key: "historico", Title: "Histórico", Short: "Hist", Tabs: []Tab{execs}},
@@ -150,6 +153,16 @@ func realKeyStates(t *testing.T) map[string][]KeyHint {
 	foraWin := newOtim(&fakeOtim{}, "darwin")
 	add("otimizacao/foradowindows", foraWin)
 
+	lix := get(2, 3).(*LixTab)
+	add("lixeiras/discos", lix)
+	lkeys(lix, "enter")
+	add("lixeiras/pastas", lix)
+	lkeys(lix, "p")
+	add("lixeiras/plano", lix)
+	lkeys(lix, "esc", "r")
+	add("lixeiras/confirma", lix)
+	lkeys(lix, "esc")
+
 	priv := get(3, 0).(*PrivacyTab)
 	add("privacidade", priv)
 	pkey(priv, "p")
@@ -168,7 +181,7 @@ func realKeyStates(t *testing.T) map[string][]KeyHint {
 // confere cada letra de ação de Keys() contra a legenda: rótulo igual (ou variante permitida) e "…" só em quem confirma.
 func TestVocabularioDeTeclasIgualEmTodasAsSecoes(t *testing.T) {
 	m := NewWithAreas(Options{Mono: true}, helpAreas(t))
-	if len(m.tabs) != 9 {
+	if len(m.tabs) != 10 {
 		t.Fatalf("seções: %d", len(m.tabs))
 	}
 	used := map[string]map[string]string{}

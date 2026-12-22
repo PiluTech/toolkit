@@ -21,7 +21,7 @@ saída. Em CI (`CI`, `GITHUB_ACTIONS`, `TF_BUILD` e semelhantes ligadas; vazio, 
 ## Áreas e seções (fase 3 do redesign, variante A)
 
 A raiz tem **áreas**, cada uma com **seções** (as abas): `0 Início` (objetivos que levam às outras áreas, abaixo), `1 Instalar` (Apps, Receitas), `2 Máquina`
-(Diagnóstico, Apps nativos, Otimização), `3 Segurança` (Privacidade, USB permitidos (experimental)), `4 Rede` (Análise: a leitura da rede, só leitura; veja "Rede › Análise" abaixo) e `5 Histórico` (Execuções, o Log). Tudo continua numa lista PLANA de seções (`Model.tabs`):
+(Diagnóstico, Apps nativos, Otimização, Lixeiras de discos externos), `3 Segurança` (Privacidade, USB permitidos (experimental)), `4 Rede` (Análise: a leitura da rede, só leitura; veja "Rede › Análise" abaixo) e `5 Histórico` (Execuções, o Log). Tudo continua numa lista PLANA de seções (`Model.tabs`):
 execução, seleção, `Reloader`, resultados e origens seguem por índice plano; `Model.areas` só agrupa os índices.
 `NewWithAreas(o, []AreaDef)` monta o modo áreas (é o que `toolkit` abre, via `tui.RunAreas`); `New(o, tabs...)` é o modo
 legado (uma área por aba, números 1 a N, Tab percorre todas, sem a linha 2) e segue valendo para os testes.
@@ -36,9 +36,9 @@ legado (uma área por aba, números 1 a N, Tab percorre todas, sem a linha 2) e 
 
 Seção interativa (`internal/tui/inicio_tab.go`, montada em `internal/cli/tui_inicio.go`): uma lista por OBJETIVO, cada um com
 título, uma frase didática (quebra na largura, nunca leva reticências) e, quando vale, uma etiqueta de estado ou requisito
-(símbolo + palavra, nunca só cor). Os nove objetivos: Instalar programas (1 Apps), Preparar a máquina com uma receita (1
+(símbolo + palavra, nunca só cor). Os dez objetivos (o 10º não tem atalho de dígito: 1–9 vão direto, o resto por Enter): Instalar programas (1 Apps), Preparar a máquina com uma receita (1
 Receitas), Ver a saúde da máquina (2 Diagnóstico), Remover apps nativos do Windows (2 Apps nativos; `! só Windows` fora do
-Windows), Deixar o Windows mais leve (2 Otimização; `! só Windows` fora do Windows; a descrição promete a leitura de gargalos e as animações experimentais, com backup e desfazer; sem ganho), Proteger a privacidade do Windows (3 Privacidade; `! só Windows` fora do Windows, `! pede administrador para alguns
+Windows), Deixar o Windows mais leve (2 Otimização; `! só Windows` fora do Windows; a descrição promete a leitura de gargalos e as animações experimentais, com backup e desfazer; sem ganho), Limpar as lixeiras de SSD e pendrive (2 Lixeiras de discos externos; a descrição diz que apaga de vez e que não há como desfazer), Proteger a privacidade do Windows (3 Privacidade; `! só Windows` fora do Windows, `! pede administrador para alguns
 itens` no Windows sem administrador), Permitir só os USB conhecidos (modo empresa) — experimental (3 USB permitidos (experimental); `! só Windows` fora do Windows, `! experimental · pede administrador` no Windows sem administrador e `! experimental` como administrador; Enter só abre a seção, que não lê nada até a tecla `c`), Analisar a rede (4 Análise) e Ver o que já rodou (5 Execuções). As etiquetas
 usam só o que o cli já sabe (GOOS e `Options.IsAdmin`): nada é lido do sistema. A etiqueta vai à direita do título quando cabe,
 senão numa linha própria. Com folga há uma linha em branco entre os itens (120x40); em 80x24 a lista compacta e cabe inteira.
@@ -459,3 +459,11 @@ confirmações; nunca rodou numa máquina real (A VERIFICAR em VM) e nada se apl
   desfeito, plano mudou, precisa de administrador, falha no meio (registro restaurado na hora).
 - Início: objetivo "Permitir só os USB conhecidos (modo empresa) — experimental" (`! só Windows` / `! experimental · pede administrador` / `! experimental`).
 - Goldens: `usb_{principal,confirma,confirma_semadmin,recusado,armado,manter,desconhecido,linux,home,faixa_aplicado}_{80x24,120x40,60x16}.golden`.
+
+## Lixeiras de discos externos (área Máquina)
+
+Seção `internal/tui/lixeiras_tab.go` (backend real em `internal/cli/tui_lixeiras.go`). Passos, teclas e telas em `docs/lixeiras.md` ("A aba da TUI").
+Pontos de contrato da TUI: (1) a confirmação é DIGITADA (o nome do disco; nenhuma tecla única apaga) e a seção captura todas as teclas enquanto ela
+está aberta ou o apagar roda; (2) `tui.Interrupter` (opcional): o primeiro `Ctrl+C` durante o apagar é da seção (cancela o contexto), o segundo vai à
+raiz, que sai; (3) o plano é de uso único por ID opaco e, se mudou entre o plano visto e o apagar, a seção mostra o novo e pede o nome de novo;
+(4) o corpo é pt/en/es, o título/teclas seguem em pt como nas outras abas.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,12 +74,14 @@ type ItemResult struct {
 
 // Result é o relatório de um volume.
 type Result struct {
-	Volume       Volume       `json:"volume"`
-	Items        []ItemResult `json:"items"`
-	Interrupted  bool         `json:"interrupted,omitempty"`
-	Aborted      string       `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
-	RemovedItems int          `json:"removed_items"`
-	RemovedBytes int64        `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
+	Volume      Volume       `json:"volume"`
+	Items       []ItemResult `json:"items"`
+	Interrupted bool         `json:"interrupted,omitempty"`
+	// BySystem: a interrupção veio de um sinal do sistema (SIGTERM/SIGHUP, ou SIGINT sem tecla na TUI), não do Ctrl+C digitado.
+	BySystem     bool   `json:"by_system,omitempty"`
+	Aborted      string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
+	RemovedItems int    `json:"removed_items"`
+	RemovedBytes int64  `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
 	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
 	// nada se promete sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode não subir no mesmo valor.
 	FreeBefore uint64 `json:"free_before,omitempty"`
@@ -113,6 +116,8 @@ func gate(format string, a ...any) error {
 // não montado, sem UUID, somente leitura e NTFS no macOS nunca passam, seja qual for o estado da lista.
 func volumeGate(goos string, v Volume) error {
 	switch {
+	case isSystemRootMount(goos, v.Mount):
+		return gate("a raiz ou a unidade do sistema nunca é apagada")
 	case v.Refusal != RefNone:
 		return gate("volume recusado (%s)", v.Refusal)
 	case !v.Eligible || !v.Mounted || v.Mount == "":
@@ -129,6 +134,20 @@ func volumeGate(goos string, v Volume) error {
 		return gate("sem número de série do volume")
 	}
 	return nil
+}
+
+// isSystemRootMount: "/" (qualquer forma: "//", "/.") e, no Windows, a unidade do sistema (%SystemDrive%, padrão C:). É verificado
+// pelo ponto de montagem em si, além da recusa que a listagem já faz: o portão não confia em Refusal nem em Eligible.
+func isSystemRootMount(goos, mount string) bool {
+	m := strings.TrimSpace(mount)
+	if goos == "windows" {
+		drive := strings.ToUpper(strings.TrimSpace(os.Getenv("SystemDrive")))
+		if drive == "" {
+			drive = "C:"
+		}
+		return strings.EqualFold(strings.TrimRight(m, `\/`), strings.TrimRight(drive, `\/`))
+	}
+	return m != "" && path.Clean(m) == "/"
 }
 
 // entryGate: a entrada é da lista fechada e apagável, lida por inteiro, sem outro ponto de montagem dentro.
@@ -200,19 +219,38 @@ func ParseInclude(names []string) (map[string]bool, error) {
 	return out, nil
 }
 
-// Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
-// pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
-func Select(es []Entry, include map[string]bool) []Entry {
+// Markable diz se a entrada pode ser marcada para apagar: apagável pela classificação e pela leitura, e ou vem marcada (lixeira
+// com nome específico ou com prova no conteúdo) ou é resto de sistema (só entra se a pessoa pedir). Nome ambíguo sem prova, "só
+// mostrar" e subpasta própria já vazia nunca são marcáveis. É o que a tela deixa marcar; o portão do apagar refaz a conta.
+func Markable(e Entry) bool {
+	if !e.Deletable || (e.Sub != "" && e.Items == 0) {
+		return false
+	}
+	return e.DefaultMarked || e.Category == CatLeftover
+}
+
+// EntryKey identifica uma entrada entre uma leitura e outra (o nome cru e a subpasta): é o que a tela guarda ao marcar.
+func EntryKey(e Entry) string { return e.Raw + "\x00" + e.Sub }
+
+// SelectBy escolhe, entre as entradas lidas, as marcáveis que want aceita. Select é o caso da CLI; a tela escolhe uma a uma.
+func SelectBy(es []Entry, want func(Entry) bool) []Entry {
 	var out []Entry
 	for _, e := range es {
-		if !e.Deletable || (e.Sub != "" && e.Items == 0) { // subpasta própria já vazia: não há o que apagar nem o que confirmar
-			continue
-		}
-		if e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) {
+		if Markable(e) && want(e) {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
+// pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
+func Select(es []Entry, include map[string]bool) []Entry {
+	return SelectBy(es, includeWant(include))
+}
+
+func includeWant(include map[string]bool) func(Entry) bool {
+	return func(e Entry) bool { return e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) }
 }
 
 // SameSelection diz se o plano visto pelo usuário (shown) ainda vale diante da leitura nova (fresh): as mesmas pastas, as
@@ -251,7 +289,7 @@ type Prepared struct {
 	lim    Limits
 	root   *os.Root
 	ro     bool
-	incl   map[string]bool
+	want   func(Entry) bool
 }
 
 // Items é o plano atual (o que a leitura mais recente selecionou).
@@ -268,6 +306,12 @@ func (p *Prepared) Close() {
 // Prepare abre o volume (identidade no descritor e reconsulta ao sistema com UUID), lê a raiz de novo e seleciona o plano.
 // Volume que não passa no portão, lista incompleta e leitura que falha são erro: nada fica apagável na dúvida.
 func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, include map[string]bool) (*Prepared, error) {
+	return PrepareBy(ctx, goos, d, v, lim, includeWant(include))
+}
+
+// PrepareBy é o Prepare em que quem chama (a tela) diz, entrada por entrada, o que quer apagar. Só entram as marcáveis
+// (Markable) que want aceita: want nunca afrouxa o portão, só restringe.
+func PrepareBy(ctx context.Context, goos string, d Deps, v Volume, lim Limits, want func(Entry) bool) (*Prepared, error) {
 	if err := volumeGate(goos, v); err != nil {
 		return nil, err
 	}
@@ -275,7 +319,7 @@ func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, inc
 	if err != nil {
 		return nil, err
 	}
-	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, incl: include,
+	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, want: want,
 		ro: v.ReadOnly || (goos == "darwin" && (v.FS == "ntfs" || v.FS == "ntfs3"))}
 	if _, err := p.Rescan(ctx); err != nil {
 		p.Close()
@@ -304,7 +348,7 @@ func (p *Prepared) Rescan(ctx context.Context) (changed bool, err error) {
 	if rs.Incomplete {
 		return false, fmt.Errorf("%w: a leitura da raiz não terminou (%s)", ErrGate, rs.Err)
 	}
-	fresh := Select(rs.Entries, p.incl)
+	fresh := SelectBy(rs.Entries, p.want)
 	changed = p.items != nil && !SameSelection(p.items, fresh)
 	p.items = fresh
 	return changed, nil
@@ -405,7 +449,7 @@ func (p *Prepared) recheck(ctx context.Context) error {
 func (p *Prepared) Execute(ctx context.Context) *Result {
 	res := &Result{Volume: p.Volume}
 	free := p.deps.freeFn()
-	before, errBefore := free(p.Volume.Mount)
+	before, errBefore := free(p.root)
 	for _, e := range p.items {
 		it := ItemResult{Name: e.Name, Pattern: e.Pattern, Origin: e.Origin, Sub: textsafe.Line(e.Sub), PlannedItems: e.Items, PlannedBytes: e.Bytes}
 		switch {
@@ -428,7 +472,7 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		res.RemovedBytes += it.RemovedBytes
 	}
 	// o livre é MEDIDO antes e depois (a medida final não usa o contexto: roda também depois do Ctrl+C)
-	if after, err := free(p.Volume.Mount); err == nil && errBefore == nil {
+	if after, err := free(p.root); err == nil && errBefore == nil {
 		res.FreeBefore, res.FreeAfter, res.Measured = before, after, true
 	}
 	return res
@@ -568,7 +612,6 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
-	steps       int
 }
 
 func (t *tally) addLeft(rel, code string, err error) {
@@ -612,7 +655,7 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		t.addLeft(rel+".", leftCode(err), err)
 	}
 	for _, n := range names {
-		if t.steps++; t.steps%64 == 0 && t.ctx.Err() != nil {
+		if t.ctx.Err() != nil { // Ctrl+C é conferido a cada item
 			t.interrupted = true
 		}
 		if t.interrupted {

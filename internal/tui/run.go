@@ -3,6 +3,12 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -14,6 +20,29 @@ type ContextSetter interface{ SetContext(ctx context.Context) }
 // ErrUpdateRequested é o que o Run devolve quando o usuário escolheu Atualizar no modal de versão nova: quem
 // chama fecha a TUI e roda `toolkit update`.
 var ErrUpdateRequested = errors.New("atualização pedida")
+
+// SignalError é o que o Run devolve quando um sinal (SIGTERM, SIGHUP) encerrou a TUI com o apagar das lixeiras em andamento: o
+// apagar parou entre os itens, o Run esperou o Execute terminar (até signalWait) e o relatório parcial está em Report, para quem
+// chama imprimir depois que a tela fechou. TimedOut: o Execute não terminou no prazo e a TUI saiu sem relatório.
+type SignalError struct {
+	Signal   os.Signal
+	Report   string
+	TimedOut bool
+}
+
+// Error só fala em relatório quando ele existe (Report não vazio): sem ele, manda reler os discos.
+func (e *SignalError) Error() string {
+	switch {
+	case e.TimedOut:
+		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar não terminou em %v; leia os discos de novo para ver o que ficou", e.Signal, signalWait)
+	case e.Report == "":
+		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; leia os discos de novo para ver o que ficou", e.Signal)
+	}
+	return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou", e.Signal)
+}
+
+// signalWait é o prazo que o Run espera o apagar terminar depois de um sinal (variável só para os testes).
+var signalWait = 10 * time.Second
 
 // Run abre a TUI e devolve quando o usuário sai. Quem chama decide ANTES se há terminal (sem terminal,
 // --no-tui ou TERM=dumb, a TUI não abre: ver internal/cli).
@@ -41,15 +70,18 @@ func run(ctx context.Context, o Options, popts []tea.ProgramOption, tabs ...Tab)
 	return runBuilt(ctx, o, popts, tabs, func() *Model { return New(o, tabs...) })
 }
 
-func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []Tab, build func() *Model) error {
-	ctx, cancel := context.WithCancel(ctx)
+func runBuilt(parent context.Context, o Options, popts []tea.ProgramOption, tabs []Tab, build func() *Model) error {
+	// O programa NÃO morre com o cancelamento do ctx do chamador: o main cancela o ctx em SIGINT (signal.NotifyContext) e o Bubble
+	// Tea voltaria na hora, sem esperar o apagar. O cancelamento do pai vira um sinal SIGINT tratado como os outros (abaixo).
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
 	for _, t := range tabs {
 		if cs, ok := t.(ContextSetter); ok {
 			cs.SetContext(ctx)
 		}
 	}
-	popts = append(popts, tea.WithContext(ctx))
+	// Os sinais são NOSSOS: o tratador do Bubble Tea trata SIGTERM como Quit e o Run voltaria sem esperar o apagar (e sem relatório).
+	popts = append(popts, tea.WithContext(ctx), tea.WithoutSignalHandler())
 	m := build()
 	m.SetExec(ctx, o.Planner, o.Runner)
 	p := tea.NewProgram(m, popts...)
@@ -62,8 +94,40 @@ func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []
 			}
 		}()
 	}
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	var got atomic.Value // o primeiro sinal recebido
+	var timedOut atomic.Bool
+	go func() {
+		var s os.Signal
+		select {
+		case s = <-sigs:
+		case <-parent.Done(): // SIGINT pego pelo main (ou cancelamento externo): mesmo caminho do sinal
+			s = syscall.SIGINT
+		case <-ctx.Done():
+			return
+		}
+		got.Store(&s)
+		p.Send(signalMsg{sig: s}) // sem apagar em curso a raiz sai como sempre; com ele, para entre os itens e espera
+		// Daqui até o prazo, qualquer outro sinal (INT, TERM, HUP, em qualquer mistura) é engolido: nunca se encerra o processo com a
+		// TUI aberta (o terminal ficaria em alt-screen/raw). O prazo é a saída garantida e passa por aqui, que restaura a tela.
+		select {
+		case <-time.After(signalWait):
+			timedOut.Store(true)
+			p.Send(tea.QuitMsg{})
+		case <-ctx.Done():
+		}
+	}()
 	_, err := p.Run()
 	cancel() // antes de voltar: as chamadas em andamento acordam e terminam
+	if m.SignalBusy() {
+		se := &SignalError{Report: m.FinalReport(), TimedOut: timedOut.Load()}
+		if s, ok := got.Load().(*os.Signal); ok {
+			se.Signal = *s
+		}
+		return se
+	}
 	if err == nil && m.UpdateRequested() {
 		return ErrUpdateRequested
 	}

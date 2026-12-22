@@ -38,6 +38,21 @@ type Tab interface {
 // Reloader é implementada pelas abas que mostram o estado do sistema: depois de uma execução elas o releem.
 type Reloader interface{ Reload() tea.Cmd }
 
+// Interrupter é implementada pela seção que faz algo longo e interrompível (o apagar das lixeiras). O PRIMEIRO Ctrl+C vai
+// à seção: se Interrupt devolve true ela o consumiu (pediu para parar entre os itens) e a raiz NÃO sai; o segundo Ctrl+C,
+// com Interrupt devolvendo false, é da raiz e encerra na hora.
+type Interrupter interface{ Interrupt() bool }
+
+// SignalHandler é implementada pela seção com algo longo em andamento (o apagar das lixeiras) e recebe SIGTERM/SIGHUP (e SIGINT
+// que chega como sinal, sem tecla): OnSignal pede para parar entre os itens e devolve true se havia o que parar (a raiz então NÃO
+// sai, espera o fim: Running volta a false e FinalReport traz o relatório parcial, impresso depois que a tela fechar). Sem nada em
+// andamento OnSignal devolve false e o sinal sai como sempre.
+type SignalHandler interface {
+	OnSignal() bool
+	Running() bool
+	FinalReport() string
+}
+
 // Detailer é implementada pelas seções que têm painel de detalhe (docs/tui.md, fase 7). A partir de DetailMinWidth
 // colunas a raiz pergunta a Detail(w, h) o texto do item sob o cursor (w = DetailWidth) e o desenha à direita da lista,
 // que recebe o resto da largura. O painel é SÓ LEITURA (nunca repete ação) e usa só o que a seção já tem em memória.
@@ -73,4 +88,10 @@ type Result struct {
 type Resulter interface {
 	Result() *Result
 	Dismiss()
+}
+
+// KeyTailer é opcional: a seção troca o "? ajuda  q sair" fixo da barra (ok=true) quando essas teclas não valem (campo de texto
+// aberto, ou apagando). tail vazio = nada no fim.
+type KeyTailer interface {
+	Tail() (tail []KeyHint, ok bool)
 }

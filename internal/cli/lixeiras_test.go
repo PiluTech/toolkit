@@ -159,16 +159,18 @@ func TestLixeirasNenhumVolume(t *testing.T) {
 	}
 }
 
-// Até o PR 3 (aba da TUI) o comando fica oculto da ajuda; continua executável por nome.
-func TestLixeirasOcultoDaAjuda(t *testing.T) {
+// Desde o PR 3 (aba da TUI) os comandos aparecem na ajuda.
+func TestLixeirasVisivelNaAjuda(t *testing.T) {
 	var out, errb bytes.Buffer
 	root := NewRootCmdWith(&out, &errb, Deps{GOOS: "linux"})
 	root.SetArgs([]string{"--help"})
 	_ = root.Execute()
-	if strings.Contains(out.String(), "lixeiras") {
-		t.Errorf("o comando tem de ficar oculto da ajuda:\n%s", out.String())
+	if !strings.Contains(out.String(), "lixeiras") {
+		t.Errorf("o comando tem de aparecer na ajuda:\n%s", out.String())
 	}
-	if c, _, err := root.Find([]string{"lixeiras"}); err != nil || c == nil || !c.Hidden {
-		t.Errorf("o comando existe e é Hidden: %v %v", c, err)
+	for _, args := range [][]string{{"lixeiras"}, {"lixeiras", "limpar"}} {
+		if c, _, err := root.Find(args); err != nil || c == nil || c.Hidden {
+			t.Errorf("%v não pode ser Hidden: %v %v", args, c, err)
+		}
 	}
 }

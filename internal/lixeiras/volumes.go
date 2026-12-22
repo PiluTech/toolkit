@@ -29,7 +29,7 @@ type Deps struct {
 	// remove e free são os ganchos de teste do apagar (nil = Root.Remove e o espaço livre do sistema): o teste conta as chamadas
 	// de remoção para provar que um volume recusado chega a ZERO.
 	remove func(r *os.Root, name string) error
-	free   func(path string) (uint64, error)
+	free   func(root *os.Root) (uint64, error)
 	// beforeOpen roda entre o Lstat de uma pasta e o OpenRoot dela (só teste): é a janela em que um atacante trocaria a pasta
 	// por um link.
 	beforeOpen func(parent *os.Root, name string)
@@ -45,7 +45,7 @@ func (d Deps) readFile(p string) ([]byte, error) {
 	return os.ReadFile(p)
 }
 
-func (d Deps) freeFn() func(string) (uint64, error) {
+func (d Deps) freeFn() func(*os.Root) (uint64, error) {
 	if d.free != nil {
 		return d.free
 	}
