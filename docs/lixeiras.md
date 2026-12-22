@@ -95,8 +95,9 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
   Se falhar no meio do apagar, o volume inteiro para (`consulta`).
 - **O volume sumiu ou não é o mesmo** (`identidade`): "O disco saiu", sem nova tentativa.
 
-Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre,
-e o apagar pela CLI e pela TUI não acontece nessa máquina. Falha para o lado seguro; fica para correção própria.
+Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre.
+Como a leitura também abre o volume pela mesma conferência, nessa máquina os discos externos aparecem recusados: nada é listado
+para apagar, na CLI nem na TUI. Falha para o lado seguro; fica para correção própria.
 No Windows, se o `Get-Partition` de um disco falhar, as partições dele somem da lista e a mensagem ainda é a de disco que saiu.
 
 ## Como lê cada entrada
