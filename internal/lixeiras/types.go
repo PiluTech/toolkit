@@ -38,22 +38,26 @@ const (
 
 // Volume é um volume visto pelo sistema. Os campos de texto vêm do disco e do sistema: só saem na tela/JSON limpos (textsafe).
 type Volume struct {
-	Mount    string  `json:"mount,omitempty"`  // ponto de montagem (macOS /Volumes/X, Linux /media/..., Windows E:\)
-	Label    string  `json:"label,omitempty"`  // nome do volume
-	FS       string  `json:"fs,omitempty"`     // ntfs, exfat, vfat, apfs, ext4...
-	Device   string  `json:"device,omitempty"` // /dev/disk5s1, /dev/sdb1, \\?\Volume{...}\
-	UUID     string  `json:"uuid,omitempty"`   // UUID/GUID/serial do volume (identidade)
-	Disk     string  `json:"disk,omitempty"`   // disco físico (disk5, sdb, Disk 2)
-	Dev      uint64  `json:"dev,omitempty"`    // st_dev esperado da raiz montada (0 = não se aplica)
-	Serial   string  `json:"serial,omitempty"` // Windows: número de série do volume, conferido no handle
-	Bus      string  `json:"bus,omitempty"`    // USB, Disk Image, ...
-	Mounted  bool    `json:"mounted"`
-	ReadOnly bool    `json:"read_only"`
-	CaseFold bool    `json:"case_fold"` // o sistema de arquivos NÃO distingue maiúsculas
-	Eligible bool    `json:"eligible"`  // externo e provado: pode ser lido (e, no PR 2, apagado)
-	Refusal  Refusal `json:"refusal,omitempty"`
-	Detail   string  `json:"detail,omitempty"` // frase curta do motivo (do toolkit, não do disco)
+	Mount       string  `json:"mount,omitempty"`  // ponto de montagem (macOS /Volumes/X, Linux /media/..., Windows E:\)
+	Label       string  `json:"label,omitempty"`  // nome do volume
+	FS          string  `json:"fs,omitempty"`     // ntfs, exfat, vfat, apfs, ext4...
+	Device      string  `json:"device,omitempty"` // /dev/disk5s1, /dev/sdb1, \\?\Volume{...}\
+	UUID        string  `json:"uuid,omitempty"`   // UUID/GUID/serial do volume (identidade)
+	Disk        string  `json:"disk,omitempty"`   // disco físico (disk5, sdb, Disk 2)
+	Dev         uint64  `json:"dev,omitempty"`    // st_dev esperado da raiz montada (0 = não se aplica)
+	Serial      string  `json:"serial,omitempty"` // Windows: número de série do volume, conferido no handle
+	Bus         string  `json:"bus,omitempty"`    // USB, Disk Image, ...
+	Mounted     bool    `json:"mounted"`
+	ReadOnly    bool    `json:"read_only"`
+	CaseFold    bool    `json:"case_fold"` // o sistema de arquivos NÃO distingue maiúsculas
+	Eligible    bool    `json:"eligible"`  // externo e provado: pode ser lido (e, no PR 2, apagado)
+	Refusal     Refusal `json:"refusal,omitempty"`
+	Detail      string  `json:"detail,omitempty"` // frase curta do motivo (do toolkit, não do disco)
+	queryFailed bool    // o sistema não respondeu sobre este volume (não é o mesmo que ter saído)
 }
+
+// QueryFailed diz se o volume está assim porque a consulta ao sistema falhou.
+func (v Volume) QueryFailed() bool { return v.queryFailed }
 
 // EntryState é o resultado de olhar uma entrada da lista fechada.
 type EntryState string

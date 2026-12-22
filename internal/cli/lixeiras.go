@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -103,8 +104,8 @@ func runLixeiras(ctx context.Context, out, errOut io.Writer, deps Deps, f lixeir
 		_, _ = fmt.Fprintln(errOut, msg.LixeirasReading)
 	}
 	rep := deps.lixeirasCollect(ctx, f.volume)
-	if f.volume != "" && len(rep.Volumes) == 0 {
-		return fmt.Errorf(msg.LixeirasNoVolume, printable(f.volume))
+	if err := missingVolume(rep, f.volume, lang); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil && errors.Is(err, context.DeadlineExceeded) {
 		return errors.New(diagfmt.T(lang, "tempo esgotado", "timed out", "tiempo agotado"))
@@ -119,4 +120,15 @@ func runLixeiras(ctx context.Context, out, errOut io.Writer, deps Deps, f lixeir
 	}
 	_, err := fmt.Fprint(out, textsafe.Multiline(lixeiras.Text(rep, lang)))
 	return err
+}
+
+// missingVolume é a recusa do --volume que não veio na leitura. Listagem que falhou não prova que o volume não existe.
+func missingVolume(rep *lixeiras.Report, volume string, lang diagfmt.Lang) error {
+	if volume == "" || len(rep.Volumes) > 0 {
+		return nil
+	}
+	if len(rep.Skipped) > 0 {
+		return fmt.Errorf("%s: %s", diagfmt.T(lang, "não deu para listar os volumes", "could not list the volumes", "no se pudieron listar los volúmenes"), textsafe.Line(strings.Join(rep.Skipped, "; ")))
+	}
+	return fmt.Errorf(msg.LixeirasNoVolume, printable(volume))
 }

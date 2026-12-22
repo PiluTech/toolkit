@@ -146,15 +146,31 @@ func TestRunCancelamentoDoCtxSemApagarContinuaSaindo(t *testing.T) {
 	}
 }
 
-// A mensagem só fala em relatório quando ele existe.
-func TestSignalErrorSoFalaEmRelatorioQuandoNaoVazio(t *testing.T) {
+// A mensagem só fala em relatório quando ele existe E é impresso (SIGHUP não imprime: o terminal se foi), e só diz que o apagar
+// parou entre os itens quando há relatório que prove.
+func TestSignalErrorDizSoOQueAconteceu(t *testing.T) {
+	const early, stopped, cites = "saiu antes de o apagar terminar; leia os discos de novo", "parou entre os itens", "relatório"
 	for _, c := range []struct {
-		report   string
-		timedOut bool
-	}{{"parcial\n", false}, {"", false}, {"", true}} {
-		msg := (&SignalError{Signal: syscall.SIGTERM, Report: c.report, TimedOut: c.timedOut}).Error()
-		if has := strings.Contains(msg, "relatório"); has != (c.report != "") {
-			t.Errorf("report=%q timedOut=%v: fala em relatório=%v: %q", c.report, c.timedOut, has, msg)
+		name       string
+		err        SignalError
+		has, hasNo []string
+	}{
+		{"relatório impresso", SignalError{Signal: syscall.SIGTERM, Report: "parcial\n"}, []string{stopped, cites}, []string{early}},
+		{"SIGHUP", SignalError{Signal: syscall.SIGHUP, Report: "parcial\n"}, []string{"leia os discos de novo"}, []string{cites, early}},
+		{"sem relatório", SignalError{Signal: syscall.SIGTERM}, []string{"leia os discos de novo"}, []string{cites, stopped, early}},
+		{"saiu antes", SignalError{Signal: syscall.SIGTERM, Unfinished: true}, []string{early}, []string{cites, stopped}},
+		{"prazo", SignalError{Signal: syscall.SIGTERM, TimedOut: true, Unfinished: true}, []string{"não terminou em", "leia os discos de novo"}, []string{cites, stopped}},
+	} {
+		msg := c.err.Error()
+		for _, want := range c.has {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%s: falta %q: %q", c.name, want, msg)
+			}
+		}
+		for _, no := range c.hasNo {
+			if strings.Contains(msg, no) {
+				t.Errorf("%s: não pode dizer %q: %q", c.name, no, msg)
+			}
 		}
 	}
 }

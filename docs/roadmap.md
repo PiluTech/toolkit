@@ -53,6 +53,14 @@ Feito: bloco `detect` no catálogo, `internal/detect`, install pulando, aba Apps
 - (c) A lista de permissão compara pela linha EXIBIDA (`OSRunner.Display`), não pelo `Cmd` estruturado. Reforço
   possível: comparar nome + args + env + `Elevate` (e `Stdin` por hash).
 
+## Lixeiras no Linux com um segundo disco interno (PR próprio, depois do #99)
+
+- **Caso:** máquina Linux com um disco interno além do disco do sistema (não removível e sem ser USB, ex.: segundo SSD SATA ou NVMe), mais um SSD externo ou pendrive.
+- **O que acontece:** os discos externos aparecem recusados e nada é listado para apagar, na CLI e na TUI. Falha para o lado seguro.
+- **Por quê:** `listLinux` (`internal/lixeiras/volumes_lin.go`) anota o disco interno como "não lido". `compareIdentity` (`open.go`) recusa a reconsulta (`ErrIdentity`) quando existe qualquer nota dessas, mesmo de um disco sem relação com o volume. A leitura também passa por essa conferência (`OpenVolume`).
+- **Cuidado ao corrigir:** separar "disco descartado pelo filtro" de "não deu para consultar", sem relaxar a comparação do volume (mesmo nó, `dev`, número de série e UUID). Teste vermelho antes, com `lsblk` sintético de dois discos internos.
+- Visto pela leitura do código; não foi testado em Linux real.
+
 ## Padrões de produto da PiluTech (skill `padroes-produto-pilutech`)
 
 ### Acessibilidade da TUI (meta equivalente ao WCAG 2.2 AA)

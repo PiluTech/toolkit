@@ -88,6 +88,32 @@ número de série e o **mesmo UUID, não vazio** (e não só zeros). Se a recons
 sozinho não basta). FAT/exFAT usam o que o sistema dá como UUID (o `diskutil` dá um, o `lsblk` dá o serial `XXXX-XXXX`); sem nenhum, o
 volume só aparece na lista de recusados. O PR 2 repete essa conferência entre o plano e a execução.
 
+**Recusas diferentes, mensagens diferentes** (a conferência de identidade é a mesma):
+- **Cancelado** (Ctrl+C ou sinal durante a preparação): "Interrompido antes de apagar: nada foi apagado".
+- **A consulta ao sistema falhou** (`diskutil`, `lsblk`, `mountinfo`, PowerShell ou `Get-Volume` sem resposta; prazo estourado):
+  "Não consegui conferir o disco agora. Nada foi apagado; tente de novo". A consulta ganha **uma** nova tentativa curta.
+  Se falhar no meio do apagar, o volume inteiro para (`consulta`). Falha seguida de ausência na nova tentativa continua sendo falha de
+  consulta: são uma ausência só, não se afirma que o disco saiu.
+- **O volume não é o mesmo** (`identidade`): outro volume ou outro nó no mesmo ponto de montagem, o mesmo volume em outro ponto, ou
+  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa, e a mensagem diz que o disco naquele ponto não é o que foi lido,
+  ou que não deu para confirmar (não que sumiu).
+- **O volume não veio na reconsulta** (ausente ou sem ponto de montagem, sem erro): o `diskutil` já omitiu por um instante um volume
+  montado. **Antes do primeiro `Remove`** há **uma** nova consulta depois de 800 ms (cancelável); se ele voltar, toda a conferência roda
+  de novo sobre o resultado novo, inclusive a do descritor aberto; se continuar ausente, "O disco saiu" (`saiu`). Depois do primeiro
+  `Remove` não há nova tentativa: o volume inteiro para (`identidade`). A nova tentativa é uma só, somando a da consulta que falhou.
+
+**A listagem vazia no macOS** (`diskutil list external` válido e sem nenhum disco) ganha **uma** nova consulta, 800 ms depois e
+cancelável, antes de afirmar "nenhum SSD externo" ou "o disco saiu da lista" (CLI e TUI; vale a resposta da segunda). Se ela falhar ou for
+cancelada, o resultado é "não deu para listar", e `--volume` não diz que o volume não existe.
+
+**O que o resultado afirma** sai do que aconteceu, não da contagem de itens: "nada foi apagado" só quando nenhum `Remove` deu certo (pasta
+vazia removida conta 0 itens, mas saiu); "no meio", "o resto" e "parcial" só quando algum `Remove` foi chamado e algo ficou.
+
+Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre.
+Como a leitura também abre o volume pela mesma conferência, nessa máquina os discos externos aparecem recusados: nada é listado
+para apagar, na CLI nem na TUI. Falha para o lado seguro; fica para correção própria.
+No Windows, se o `Get-Partition` de um disco falhar, as partições dele somem da lista e a mensagem ainda é a de disco que saiu.
+
 ## Como lê cada entrada
 
 - `os.Root.FS()` + `Lstat` em TODA entrada; só **pasta comum** é percorrida; arquivo comum soma bytes.
@@ -146,7 +172,7 @@ No `--json` o stdout é só o JSON (o aviso de "lendo" só sai no texto, em stde
 
 `internal/lixeiras/contrato_test.go`: todo comando é `ReadOnly` e sem `Elevate`, de uma lista fechada; o script do Windows só usa
 `Get-*`/`ForEach-Object`/`Where-Object`/`ConvertTo-Json`, ASCII e sem aspas duplas; **nenhum arquivo do pacote chama função que
-escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
+escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. Sem resolver tipos, o contrato também recusa tipo próprio que contenha `exec.Cmd` e atribuição de `Name`/`Elevate`; escrita por ponteiro para o campo passa (limite escrito no teste). O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
 teste passa a conhecer a única exceção (ver "Apagar").
 
 ## Testes
@@ -223,7 +249,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
-   mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
+   mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
    sistema (`%SystemDrive%`, padrão `C:`) são recusados pelo próprio caminho; volume do
    sistema, interno, rede, imagem, EFI/Recovery, não montado, sem UUID, truncado, incompleto, somente leitura ou NTFS no macOS chegam a
@@ -308,15 +334,17 @@ sai na hora. **Sinais na TUI (SIGINT, SIGTERM, SIGHUP; SIGINT como sinal, `kill 
 `tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM como `Quit`) e NÃO morre com o cancelamento do ctx que o `main` faz em SIGINT
 (`signal.NotifyContext`): esse cancelamento vira um SIGINT tratado como os outros (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal
 cancela **entre os itens**, o `Run` **espera o Execute terminar (até 10 s)**, restaura a tela, imprime o **relatório parcial** no terminal e sai com
-**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`) e a mensagem não fala em
-relatório (só fala quando ele existe). SIGHUP (o terminal se foi): cancela entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento
-(outras abas, ou a leitura dos discos) o sinal sai como sempre; Ctrl+C como tecla e SIGINT na CLI continuam como estavam.
-**Segundo sinal (INT, TERM ou HUP, em qualquer mistura) durante a espera é engolido**: nunca há `os.Exit` com a TUI aberta (o terminal ficaria em
-alt-screen/raw). O prazo de 10 s é a saída garantida e passa pelo `Run`, que restaura o terminal. Só na **CLI sem TUI** o segundo sinal encerra na
-hora (código 130, `lixSignals`); a TUI não usa esse tratador.
+**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`). A mensagem de saída só diz o
+que aconteceu: cita o relatório apenas quando ele foi impresso, e sem terminar o apagar manda ler os discos de novo (`Unfinished`: "saiu antes de o
+apagar terminar"). Sinal **durante a preparação** (antes de apagar) não tem relatório: a saída diz "interrompido antes de apagar: nada foi apagado". "Parou entre os itens" e o relatório só aparecem quando o apagar rodou. A mensagem de saída segue o idioma (pt/en/es). SIGHUP (o terminal se foi): cancela entre os itens, **espera o mesmo prazo** e sai, **sem imprimir nem citar relatório**. Sem apagar
+em andamento (outras abas, ou a leitura dos discos) o sinal sai como sempre; SIGINT na CLI continua como estava.
+**Depois do primeiro sinal, outro sinal (INT, TERM ou HUP, em qualquer mistura) e o Ctrl+C digitado são engolidos**: a tela mostra "Encerrando:
+termina o item atual e fecha a tela." e nunca há `os.Exit` com a TUI aberta (o terminal ficaria em alt-screen/raw). O prazo de 10 s é a saída
+garantida e passa pelo `Run`, que restaura o terminal. O "Ctrl+C de novo encerra na hora" vale só sem sinal. Só na **CLI sem TUI** o segundo sinal
+encerra na hora (código 130, `lixSignals`); a TUI não usa esse tratador.
 **Motivo da interrupção:** "Interrompido (Ctrl+C)" só para a tecla; sinal diz "Interrompido pelo sistema" (pt/en/es), na faixa e no relatório
 impresso (`tui.ErrLixSignal` como causa do cancelamento, `Result.BySystem`; na CLI SIGTERM/SIGHUP são "pelo sistema" e SIGINT segue "(Ctrl+C)").
-Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM e INT+TERM; terminal
+Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM, INT+TERM e TERM seguido de Ctrl+C digitado; terminal
 restaurado e relatório parcial impresso em todos).
 
 **Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
@@ -418,6 +446,36 @@ saem com o campo aberto e o Ctrl+C em duas etapas), `internal/cli/tui_lixeiras_t
 que saiu, Model de ponta a ponta), `internal/lixeiras/selectby_test.go` e, **numa imagem de disco criada e desanexada pelo próprio teste**,
 `internal/lixeiras/tui_real_darwin_test.go` (`TOOLKIT_REAL_VOLUME_TEST=1`, pelo build-slot e FORA do sandbox): lê, abre o disco, tenta sem o
 nome (nada sai) e com o nome (as pastas saem; as sentinelas ficam iguais). Só nos testes (`export_test.go`) a listagem aceita a imagem; não há flag nem variável para isso.
+
+## Teste num pendrive que dá para perder (macOS)
+
+O apagar ainda não foi provado num disco físico (os testes usam imagem de disco, que o binário normal recusa). Use um pendrive **que você possa
+perder**, em exFAT ou FAT32 (NTFS no macOS é só leitura). Troque `NOME` pelo nome do pendrive no Finder. O binário fica fora do git, em
+`~/toolkit-teste/toolkit` (na raiz do repo, na `main`: `go build -o ~/toolkit-teste/toolkit ./cmd/toolkit`).
+
+1. Ligue o pendrive e confira o nome e o que já há nele: `ls -A /Volumes/NOME`.
+2. Crie as pastas de exemplo (uma da lixeira do Windows, uma do Linux) e um arquivo que tem de sobreviver, com as aspas como estão:
+
+   ```sh
+   P="/Volumes/NOME" && test -d "$P" &&
+     mkdir -p "$P/"'$RECYCLE.BIN/S-1-5-21-1' "$P/.Trash-1000/files" &&
+     echo x > "$P/"'$RECYCLE.BIN/S-1-5-21-1/$I0001' &&
+     echo x > "$P/.Trash-1000/files/foto.txt" &&
+     echo "nao apagar" > "$P/leia-me.txt" && ls -A "$P"
+   ```
+
+3. Abra o app com `~/toolkit-teste/toolkit` e tecle `6` ("Limpar as lixeiras de SSD e pendrive"). Se o macOS pedir acesso ao volume removível,
+   permita (depois: Ajustes do Sistema › Privacidade e Segurança).
+4. Confira que o pendrive aparece na lista. O disco do Mac não aparece; uma imagem montada (a de um simulador, por exemplo) aparece recusada.
+   Vá até o pendrive com `↑↓` e tecle `Enter`.
+5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
+   aparecerem, desmarcados. Se o pendrive já foi usado num Mac, `.Trashes` pode aparecer **marcada**: ela guarda o que você já jogou na lixeira
+   desse pendrive e será apagada junto. `p` mostra o plano sem apagar nada; tecle `Esc` para voltar à lista.
+6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer. Se a tela disser
+   que o disco saiu com o pendrive ainda ligado, nada foi apagado: tecle `c`, abra o pendrive de novo, repita e anote o que aconteceu.
+7. Leia o resultado (o que saiu, o que ficou, o espaço livre), tecle `Esc` e depois `q` para sair.
+8. Confira de novo: `ls -A /Volumes/NOME` sem `$RECYCLE.BIN` nem `.Trash-1000`, e `cat /Volumes/NOME/leia-me.txt` ainda diz `nao apagar`.
+   Arquivos `._*` podem continuar ali: são do macOS e não são falha.
 
 ## A VERIFICAR em máquina real (aba)
 

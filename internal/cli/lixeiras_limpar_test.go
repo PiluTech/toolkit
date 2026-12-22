@@ -13,11 +13,12 @@ import (
 
 // fakePrep é um volume preparado de mentira: a CLI do apagar só roda de verdade sobre volumes que o teste do pacote cria.
 type fakePrep struct {
-	items    []lixeiras.Entry
-	after    []lixeiras.Entry // plano depois do Rescan (nil = igual)
-	executed int
-	result   *lixeiras.Result
-	closed   bool
+	onExecute func()
+	items     []lixeiras.Entry
+	after     []lixeiras.Entry // plano depois do Rescan (nil = igual)
+	executed  int
+	result    *lixeiras.Result
+	closed    bool
 }
 
 func (f *fakePrep) Items() []lixeiras.Entry { return f.items }
@@ -27,8 +28,14 @@ func (f *fakePrep) Rescan(context.Context) (bool, error) {
 	}
 	return false, nil
 }
-func (f *fakePrep) Execute(context.Context) *lixeiras.Result { f.executed++; return f.result }
-func (f *fakePrep) Close()                                   { f.closed = true }
+func (f *fakePrep) Execute(context.Context) *lixeiras.Result {
+	f.executed++
+	if f.onExecute != nil {
+		f.onExecute()
+	}
+	return f.result
+}
+func (f *fakePrep) Close() { f.closed = true }
 
 func limparSetup(t *testing.T, lang string, interactive bool, stdin string) (Deps, *fakePrep, *int) {
 	t.Helper()
@@ -315,7 +322,7 @@ func TestLimparInterrompidoNaoPerguntaPeloProximoVolume(t *testing.T) {
 	if err == nil || fp.executed != 1 || *prep != 1 {
 		t.Fatalf("err=%v executed=%d prepares=%d\n%s", err, fp.executed, *prep, out)
 	}
-	if !strings.Contains(errOut, "Interrompido: os outros volumes não foram tocados") || strings.Contains(errOut, "OUTRO") && strings.Contains(errOut, "Digite o nome do volume (OUTRO)") {
+	if !strings.Contains(errOut, "Interrompido: os volumes seguintes não foram tocados") || strings.Contains(errOut, "OUTRO") && strings.Contains(errOut, "Digite o nome do volume (OUTRO)") {
 		t.Errorf("errOut = %s", errOut)
 	}
 }

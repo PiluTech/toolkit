@@ -7,6 +7,8 @@ import (
 	"syscall"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/PiluTech/toolkit/internal/diagfmt"
 )
 
 // Mínimo para desenhar a TUI: abaixo disso a tela vira um aviso (docs/tui.md).
@@ -114,6 +116,18 @@ func (m *Model) FinalReport() string {
 		}
 	}
 	return ""
+}
+
+// signalDetail pergunta às seções o que dizer na saída por sinal (interface opcional: idioma e "nada foi apagado").
+func (m *Model) signalDetail() (nothingDeleted, completed bool, lang diagfmt.Lang) {
+	for _, t := range m.tabs {
+		if h, ok := t.(interface {
+			SignalDetail() (bool, bool, diagfmt.Lang)
+		}); ok {
+			return h.SignalDetail()
+		}
+	}
+	return false, false, diagfmt.PT
 }
 
 func (m *Model) signalRunning() bool {
@@ -264,6 +278,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...)
 		}
 	case tea.KeyPressMsg:
+		if m.sigBusy {
+			// depois de um sinal com o apagar em andamento nenhuma tecla age, nem Ctrl+C: a tela fecha quando o Execute terminar
+			// ou no prazo dos sinais (runBuilt)
+			return m, nil
+		}
 		if m.w < MinWidth || m.h < MinHeight {
 			// Terminal pequeno demais: a tela só mostra o aviso, então nenhuma tecla pode agir sobre o que está oculto (uma
 			// confirmação aberta nunca aceita às cegas). Só Ctrl+C (sair) e Esc (cancelar, que é seguro) passam.

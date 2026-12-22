@@ -52,12 +52,12 @@ func listMac(ctx context.Context, d Deps) ([]Volume, []string, error) {
 			}
 			infoRaw, err := d.run(ctx, diskutil, "info", "-plist", id)
 			if err != nil {
-				out = append(out, Volume{Device: "/dev/" + id, Mounted: true, Refusal: RefUnknown, Detail: "diskutil info falhou: " + textsafe.Line(err.Error())})
+				out = append(out, Volume{Device: "/dev/" + id, Mounted: true, Refusal: RefUnknown, queryFailed: true, Detail: "diskutil info falhou: " + textsafe.Line(err.Error())})
 				continue
 			}
 			info, err := ParsePlist(infoRaw)
 			if err != nil {
-				out = append(out, Volume{Device: "/dev/" + id, Mounted: true, Refusal: RefUnknown, Detail: "diskutil info ilegível: " + textsafe.Line(err.Error())})
+				out = append(out, Volume{Device: "/dev/" + id, Mounted: true, Refusal: RefUnknown, queryFailed: true, Detail: "diskutil info ilegível: " + textsafe.Line(err.Error())})
 				continue
 			}
 			vol := macVolume(d, info, sysDisks, disk)

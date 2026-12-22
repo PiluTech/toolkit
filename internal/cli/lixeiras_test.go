@@ -42,7 +42,7 @@ func lixDeps(t *testing.T, rep *lixeiras.Report, lang string) (Deps, *[]string) 
 			if only == "" {
 				return rep
 			}
-			out := &lixeiras.Report{OS: rep.OS, Generated: rep.Generated}
+			out := &lixeiras.Report{OS: rep.OS, Generated: rep.Generated, Skipped: rep.Skipped}
 			for _, v := range rep.Volumes {
 				if v.Volume.Mount == only {
 					out.Volumes = append(out.Volumes, v)

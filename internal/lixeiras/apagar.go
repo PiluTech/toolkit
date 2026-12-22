@@ -44,6 +44,8 @@ const (
 	LeftGate        = "recusado"
 	LeftIdentity    = "identidade"
 	LeftInterrupted = "interrompido"
+	LeftQuery       = "consulta"
+	LeftGone        = "saiu" // ausente em duas consultas, antes de apagar qualquer coisa
 )
 
 const maxLeft = 50 // itens que sobraram detalhados por pasta; o resto só entra na conta
@@ -78,10 +80,18 @@ type Result struct {
 	Items       []ItemResult `json:"items"`
 	Interrupted bool         `json:"interrupted,omitempty"`
 	// BySystem: a interrupção veio de um sinal do sistema (SIGTERM/SIGHUP, ou SIGINT sem tecla na TUI), não do Ctrl+C digitado.
-	BySystem     bool   `json:"by_system,omitempty"`
-	Aborted      string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
-	RemovedItems int    `json:"removed_items"`
-	RemovedBytes int64  `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
+	BySystem bool   `json:"by_system,omitempty"`
+	Aborted  string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
+	// QueryFailed: o que abortou foi a consulta ao sistema falhar, não o disco ter mudado.
+	QueryFailed bool `json:"query_failed,omitempty"`
+	// Gone: o que abortou foi o disco não aparecer mais (duas consultas), antes de apagar qualquer coisa.
+	Gone bool `json:"gone,omitempty"`
+	// Untouched: nenhum Remove chegou a ser chamado.
+	Untouched bool `json:"untouched,omitempty"`
+	// AnyRemoved: algum Remove deu certo (vale também para pasta vazia, que não entra em RemovedItems).
+	AnyRemoved   bool  `json:"any_removed,omitempty"`
+	RemovedItems int   `json:"removed_items"`
+	RemovedBytes int64 `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
 	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
 	// nada se promete sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode não subir no mesmo valor.
 	FreeBefore uint64 `json:"free_before,omitempty"`
@@ -92,6 +102,22 @@ type Result struct {
 // OK diz se tudo o que foi planejado saiu por inteiro.
 func (r *Result) OK() bool {
 	if r.Interrupted || r.Aborted != "" {
+		return false
+	}
+	for _, it := range r.Items {
+		if it.Status != StatusDone {
+			return false
+		}
+	}
+	return true
+}
+
+// Removed diz se algo saiu do disco. É o que decide a frase "nada foi apagado", nunca a contagem de itens.
+func (r *Result) Removed() bool { return r.AnyRemoved || r.RemovedItems > 0 }
+
+// Complete diz se tudo o que o plano tinha saiu (ou já não existia).
+func (r *Result) Complete() bool {
+	if r.Aborted != "" || len(r.Items) == 0 {
 		return false
 	}
 	for _, it := range r.Items {
@@ -290,6 +316,10 @@ type Prepared struct {
 	root   *os.Root
 	ro     bool
 	want   func(Entry) bool
+	// touched: algum Remove já foi chamado. A partir daí o volume ausente aborta sem nova consulta.
+	touched bool
+	// removed: algum Remove deu certo.
+	removed bool
 }
 
 // Items é o plano atual (o que a leitura mais recente selecionou).
@@ -440,7 +470,7 @@ func (p *Prepared) recheck(ctx context.Context) error {
 	if err := checkIdentity(p.root, p.Volume); err != nil {
 		return fmt.Errorf("%w: %w", ErrIdentity, err)
 	}
-	return p.deps.confirmIdentity(ctx, p.goos, p.Volume)
+	return p.deps.reconfirm(ctx, p.goos, p.Volume, !p.touched, func() error { return checkIdentity(p.root, p.Volume) })
 }
 
 // Execute apaga o plano, uma pasta de topo por vez. Ctrl+C (contexto cancelado) para ENTRE os itens e dentro da pasta, e o
@@ -454,14 +484,21 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		it := ItemResult{Name: e.Name, Pattern: e.Pattern, Origin: e.Origin, Sub: textsafe.Line(e.Sub), PlannedItems: e.Items, PlannedBytes: e.Bytes}
 		switch {
 		case res.Aborted != "":
-			it.Status, it.Reason, it.Detail = StatusSkipped, LeftIdentity, res.Aborted
+			code := LeftIdentity
+			switch {
+			case res.QueryFailed:
+				code = LeftQuery
+			case res.Gone:
+				code = LeftGone
+			}
+			it.Status, it.Reason, it.Detail = StatusSkipped, code, res.Aborted
 		case ctx.Err() != nil:
 			res.Interrupted = true
 			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
 		default:
 			p.removeTop(ctx, e, &it)
-			if it.Reason == LeftIdentity {
-				res.Aborted = it.Detail
+			if it.Reason == LeftIdentity || it.Reason == LeftQuery || it.Reason == LeftGone {
+				res.Aborted, res.QueryFailed, res.Gone = it.Detail, it.Reason == LeftQuery, it.Reason == LeftGone
 			}
 			if ctx.Err() != nil {
 				res.Interrupted = true
@@ -471,6 +508,7 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		res.RemovedItems += it.RemovedItems
 		res.RemovedBytes += it.RemovedBytes
 	}
+	res.Untouched, res.AnyRemoved = !p.touched, p.removed
 	// o livre é MEDIDO antes e depois (a medida final não usa o contexto: roda também depois do Ctrl+C)
 	if after, err := free(p.root); err == nil && errBefore == nil {
 		res.FreeBefore, res.FreeAfter, res.Measured = before, after, true
@@ -501,7 +539,14 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
 			return
 		}
-		skip(it, LeftIdentity, err)
+		code := LeftIdentity
+		switch {
+		case errors.Is(err, ErrQuery):
+			code = LeftQuery
+		case errors.Is(err, ErrGone) && !p.touched:
+			code = LeftGone
+		}
+		skip(it, code, err)
 		return
 	}
 	rfi, err := p.root.Lstat(".")
@@ -510,7 +555,7 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 		return
 	}
 	rootDev, rootKnown := deviceOf(rfi)
-	t := &tally{ctx: ctx, deps: p.deps, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
+	t := &tally{ctx: ctx, deps: p.deps, touched: &p.touched, anyRemoved: &p.removed, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
 
 	switch {
 	case e.Sub != "":
@@ -612,6 +657,8 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
+	touched     *bool
+	anyRemoved  *bool
 }
 
 func (t *tally) addLeft(rel, code string, err error) {
@@ -629,9 +676,11 @@ func (t *tally) addLeft(rel, code string, err error) {
 // remove apaga UM nome (um componente) da raiz dir. Link, junção e ponto de reanálise saem como eles mesmos (nunca seguidos:
 // o Remove do os.Root não segue o último componente). Arquivo que já sumiu não é falha.
 func (t *tally) remove(dir *os.Root, name, rel string, fi fs.FileInfo) {
+	*t.touched = true
 	err := t.deps.rm(dir, name)
 	switch {
 	case err == nil:
+		*t.anyRemoved = true
 		t.removed++
 		if fi != nil && fi.Mode().IsRegular() {
 			t.bytes += fi.Size()

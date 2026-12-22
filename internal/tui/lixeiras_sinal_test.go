@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -83,5 +84,44 @@ func TestLixModelSinalSemApagarSaiComoSempre(t *testing.T) {
 	_, cmd = m.Update(signalMsg{sig: syscall.SIGINT})
 	if _, ok := cmd().(tea.InterruptMsg); !ok {
 		t.Errorf("SIGINT sem apagar vira InterruptMsg como no Bubble Tea: %T", cmd())
+	}
+}
+
+// Depois de um sinal com o apagar em andamento, Ctrl+C não sai na frente do Execute: vale o mesmo prazo dos sinais. Nem em tela
+// normal, nem em tela pequena, nem com um modal aberto. E o aviso da tela deixa de prometer a saída na hora.
+func TestLixModelCtrlCDepoisDoSinalEspera(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(m *Model)
+	}{
+		{"normal", func(*Model) {}},
+		{"tela pequena", func(m *Model) { m.Update(tea.WindowSizeMsg{Width: 30, Height: 8}) }},
+		{"modal", func(m *Model) { m.modal = modalHelp }},
+	} {
+		be := &fakeLix{info: lixSample(), plan: lixPlanSample(), blockRun: make(chan struct{})}
+		be.execFn = func(context.Context, string) (LixExec, error) { return LixExec{}, nil }
+		m, tab := lixModel(t, be, 100, 30)
+		runModel(m, lmk(m, "enter"))
+		runModel(m, lmk(m, "r"))
+		for _, r := range "SSD" {
+			runModel(m, lmk(m, string(r)))
+		}
+		startAsync(lmk(m, "enter"))
+		waitExec(t, be)
+		lmk(m, "ctrl+c") // o 1º Ctrl+C, antes do sinal, deixa o aviso "Ctrl+C de novo encerra na hora"
+		m.Update(signalMsg{sig: syscall.SIGTERM})
+		if strings.Contains(tab.notice, "Ctrl+C") {
+			t.Errorf("%s: depois do sinal o aviso não pode prometer Ctrl+C: %q", c.name, tab.notice)
+		}
+		c.setup(m)
+		if cmd := lmk(m, "ctrl+c"); cmd != nil {
+			if _, quit := cmd().(tea.QuitMsg); quit {
+				t.Errorf("%s: Ctrl+C depois do sinal saiu na frente do Execute", c.name)
+			}
+		}
+		if m.Quitting() {
+			t.Errorf("%s: a raiz saiu com o apagar em andamento", c.name)
+		}
+		close(be.blockRun)
 	}
 }

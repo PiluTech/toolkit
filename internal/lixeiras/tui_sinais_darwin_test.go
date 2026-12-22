@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/PiluTech/toolkit/internal/cli"
 	toolexec "github.com/PiluTech/toolkit/internal/exec"
 	"github.com/PiluTech/toolkit/internal/lixeiras"
@@ -27,7 +29,8 @@ import (
 // Sinais no meio do apagar, com a aba da TUI num pty de verdade: INT (kill -INT, sinal e não tecla), TERM+TERM e INT+TERM. O Bubble
 // Tea trata SIGTERM como Quit e o main cancela o ctx em SIGINT: o Run voltava sem esperar o apagar, sem relatório. Agora o 1º sinal
 // cancela entre os itens, o Run espera o Execute terminar (até 10 s), RESTAURA a tela, imprime o relatório parcial e o processo sai
-// com código diferente de 0; o 2º sinal é engolido (nunca os.Exit com a tela aberta). Imagem de disco criada, anexada e desanexada pelo
+// com código diferente de 0; o 2º sinal e o Ctrl+C digitado são
+// engolidos (nunca os.Exit com a tela aberta). Cada passo espera o texto na tela, nunca um tempo fixo. Imagem de disco criada, anexada e desanexada pelo
 // próprio teste (uma por caso); ligado por TOOLKIT_REAL_VOLUME_TEST=1, fora do sandbox e pelo build-slot (docs/lixeiras.md).
 func TestTUISinaisDuranteOApagarNumPty(t *testing.T) {
 	if os.Getenv("TOOLKIT_SIGTERM_HELPER") == "1" {
@@ -44,6 +47,7 @@ func TestTUISinaisDuranteOApagarNumPty(t *testing.T) {
 		{"INT", []syscall.Signal{syscall.SIGINT}},
 		{"TERM+TERM", []syscall.Signal{syscall.SIGTERM, syscall.SIGTERM}},
 		{"INT+TERM", []syscall.Signal{syscall.SIGINT, syscall.SIGTERM}},
+		{"TERM+Ctrl+C", []syscall.Signal{syscall.SIGTERM, typedCtrlC}},
 	} {
 		t.Run(c.name, func(t *testing.T) { runSinaisNumPty(t, c.sigs) })
 	}
@@ -88,28 +92,55 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		t.Fatal(err)
 	}
 
-	// em que posição da lista de discos a imagem aparece (a lista é ordenada pelo ponto de montagem)
-	rep := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), "", lixeiras.Limits{})
-	idx := -1
-	for i, v := range rep.Volumes {
-		if v.Volume.Mount == mount {
-			idx = i
-		}
-	}
-	if idx < 0 {
+	// o helper só enxerga a imagem deste teste (a posição numa lista com outros discos pode mudar entre um processo e outro)
+	rep := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), mount, lixeiras.Limits{})
+	if len(rep.Volumes) != 1 || rep.Volumes[0].Volume.Mount != mount {
 		t.Fatalf("a imagem de teste não está na lista de discos: %+v", rep.Volumes)
 	}
 
 	marker := filepath.Join(dir, "marker")
+	raw := filepath.Join(dir, "raw.log") // a saída crua de cada consulta do helper
 	cmd := exec.CommandContext(context.Background(), "/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c",
 		"stty cols 120 rows 40; exec "+shellQuote(os.Args[0])+" -test.run='^TestTUISinaisDuranteOApagarNumPty$'")
-	cmd.Env = append(os.Environ(), "TOOLKIT_SIGTERM_HELPER=1", "TK_MOUNT="+mount, "TK_MARKER="+marker, "TOOLKIT_LANG=pt", "TERM=xterm-256color", "NO_COLOR=1")
+	cmd.Env = append(os.Environ(), "TOOLKIT_SIGTERM_HELPER=1", "TK_MOUNT="+mount, "TK_MARKER="+marker, "TK_RAW="+raw, "TOOLKIT_LANG=pt", "TERM=xterm-256color", "NO_COLOR=1")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out syncBuf
 	cmd.Stdout, cmd.Stderr = &out, &out
+	// falhou: guarda FORA do t.TempDir a tela inteira, a lista de discos que o teste usou e outra lida na hora
+	t.Cleanup(func() {
+		log, _ := os.ReadFile(raw)
+		// também quando passa: avisa se alguma reconsulta veio sem o volume (a nova tentativa disparou)
+		if n := listsWithout(string(log), mount); n > 0 {
+			t.Logf("%d de %d respostas de diskutil list sem o ponto de montagem do teste", n, strings.Count(string(log), rawList))
+			if f, err := os.CreateTemp(os.Getenv("TOOLKIT_SIG_DUMP"), "tui-sinais-raw-*.log"); err == nil {
+				_, _ = f.Write(log)
+				_ = f.Close()
+				t.Logf("saída crua em %s", f.Name())
+			}
+		}
+		if !t.Failed() {
+			return
+		}
+		list := func(r *lixeiras.Report) (s string) {
+			for i, v := range r.Volumes {
+				s += fmt.Sprintf("%d mount=%q device=%q eligible=%v refusal=%q detail=%q err=%q\n", i, v.Volume.Mount, v.Volume.Device, v.Volume.Eligible, v.Volume.Refusal, v.Volume.Detail, v.Err)
+			}
+			return s + fmt.Sprintf("skipped=%q\n", r.Skipped)
+		}
+		f, err := os.CreateTemp(os.Getenv("TOOLKIT_SIG_DUMP"), "tui-sinais-*.txt")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		now := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), "", lixeiras.Limits{})
+		_, _ = fmt.Fprintf(f, "caso=%s mount=%q\n\n== lista do teste\n%s\n== lista na hora da falha\n%s\n== tela sem ANSI\n%s\n\n== saída bruta\n%q\n", t.Name(), mount, list(rep), list(now), ansi.Strip(out.String()), out.String())
+		_, _ = fmt.Fprintf(f, "\n== saída crua das consultas do helper\n%s\n", log)
+		t.Logf("diagnóstico em %s", f.Name())
+	})
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -120,18 +151,31 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 			_ = cmd.Process.Kill()
 		}
 	})
-	send := func(s string, wait time.Duration) {
-		_, _ = in.Write([]byte(s))
-		time.Sleep(wait)
+	send := func(keys string) int { // devolve o ponto da saída a partir do qual a resposta a estas teclas aparece
+		from := len(out.String())
+		if _, err := in.Write([]byte(keys)); err != nil {
+			t.Fatal(err)
+		}
+		return from
 	}
-	time.Sleep(6 * time.Second) // a leitura dos discos
-	for i := 0; i < idx; i++ {
-		send("\x1b[B", 300*time.Millisecond) // seta para baixo
+	// espera o texto aparecer na saída depois de from (sem as sequências de controle). Textos de uma palavra só: o renderizador
+	// pode trocar espaço por movimento de cursor.
+	wait := func(from int, want string) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			if strings.Contains(ansi.Strip(out.String()[from:]), want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%q não apareceu na tela:\n%s", want, out.String())
+			}
+		}
 	}
-	send("\r", 3*time.Second) // abre o disco
-	send("r", 2*time.Second)  // plano das pastas marcadas
-	send("TKSIG", 500*time.Millisecond)
-	send("\r", 0) // confirma pelo nome: o apagar começa
+	wait(0, "TKSIG") // a lista de discos foi lida
+	// as teclas são tratadas em ordem; só o que lê o disco (abrir, plano) precisa ser esperado
+	wait(send("\r"), ".Trash-1003") // abre o disco
+	wait(send("r"), "desfazer")     // o plano das pastas marcadas, com a confirmação
+	send("TKSIG\r")                 // confirma pelo nome: o apagar começa
 
 	var pid int
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -145,11 +189,14 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		t.Fatalf("o apagar não começou:\n%s", out.String())
 	}
 	for i, sg := range sigs {
-		if err := syscall.Kill(pid, sg); err != nil {
+		from := len(out.String())
+		if sg == typedCtrlC {
+			send("\x03")
+		} else if err := syscall.Kill(pid, sg); err != nil {
 			t.Fatal(err)
 		}
-		if i < len(sigs)-1 {
-			time.Sleep(300 * time.Millisecond) // o 2º cai durante a espera do Execute (cada Remove demora 900 ms)
+		if i == 0 && len(sigs) > 1 {
+			wait(from, "Encerrando") // o 1º foi tratado: o que vem agora cai durante a espera do Execute
 		}
 	}
 	select {
@@ -192,10 +239,16 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	}
 }
 
+// typedCtrlC marca, na lista de sinais de um caso, o Ctrl+C DIGITADO no terminal (não é sinal).
+const typedCtrlC = syscall.Signal(0)
+
 // helperTUISigterm roda a aba REAL (backend e sinais de produção) dentro do pty; só o Remove é lento, para o sinal cair no meio.
 func helperTUISigterm() {
 	deps := cli.Deps{GOOS: "darwin", Lixeiras: cli.LixDeps{
-		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
+		Collect: func(ctx context.Context, goos string, d lixeiras.Deps, _ string, lim lixeiras.Limits) *lixeiras.Report {
+			return lixeiras.Collect(ctx, goos, d, os.Getenv("TK_MOUNT"), lim)
+		},
+		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: recRunner{toolexec.OSRunner{}, os.Getenv("TK_RAW")}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
 	}}
 	// como o main: o ctx é cancelado pelo SIGINT (o caso que o Run precisa tratar como o SIGTERM)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -210,6 +263,33 @@ func helperTUISigterm() {
 		os.Exit(3)
 	}
 	os.Exit(0)
+}
+
+const rawList = "### list -plist external"
+
+// recRunner anexa a um arquivo, na hora (o helper sai por os.Exit), o que cada comando de leitura devolveu.
+type recRunner struct {
+	toolexec.Runner
+	path string
+}
+
+func (r recRunner) Run(ctx context.Context, c toolexec.Cmd) (toolexec.Result, error) {
+	res, err := r.Runner.Run(ctx, c)
+	if f, ferr := os.OpenFile(r.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); ferr == nil {
+		_, _ = fmt.Fprintf(f, "### %s\n# %s exit=%d err=%v\n# stderr: %q\n%s\n", strings.Join(c.Args, " "), time.Now().Format("15:04:05.000"), res.ExitCode, err, res.Stderr, res.Stdout)
+		_ = f.Close()
+	}
+	return res, err
+}
+
+// listsWithout conta as respostas do diskutil list que não trazem o ponto de montagem.
+func listsWithout(log, mount string) (n int) {
+	for _, block := range strings.Split(log, "\n### ") {
+		if strings.HasPrefix(strings.TrimPrefix(block, "### ")+" ", strings.TrimPrefix(rawList, "### ")) && !strings.Contains(block, mount) {
+			n++
+		}
+	}
+	return n
 }
 
 type syncBuf struct {
