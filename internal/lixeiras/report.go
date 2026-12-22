@@ -150,8 +150,8 @@ func whyText(why string, l diagfmt.Lang) string {
 	switch why {
 	case WhyOtherDevice:
 		return T("há outro ponto de montagem dentro: não dá para apagar a pasta por inteiro", "there is another mount point inside: the folder cannot be deleted as a whole", "hay otro punto de montaje dentro: no se puede borrar la carpeta entera")
-	case WhyLinks:
-		return T("há links ou itens especiais dentro: não dá para apagar a pasta por inteiro", "there are links or special items inside: the folder cannot be deleted as a whole", "hay enlaces o elementos especiales dentro: no se puede borrar la carpeta entera")
+	case WhyOtherUser:
+		return T("lixeira de outro usuário: não é sua, não é apagada", "another user's trash: not yours, not deleted", "papelera de otro usuario: no es suya, no se borra")
 	case WhyIncomplete:
 		return T("a leitura da raiz não terminou: nada é apagável", "reading the root did not finish: nothing can be deleted", "la lectura de la raíz no terminó: no se puede borrar nada")
 	case WhyTruncated:
@@ -256,9 +256,9 @@ func noteText(code string, l diagfmt.Lang) string {
 			"The system denied reading some folder by owner or mode (EACCES: maybe another user's or the administrator's). The toolkit never elevates on its own: open an administrator/root terminal to read it. It is not macOS privacy protection.",
 			"El sistema negó la lectura de alguna carpeta por dueño o modo (EACCES: quizá de otro usuario o del administrador). El toolkit nunca eleva por su cuenta: abra un terminal de administrador/root para leerla. No es la protección de privacidad de macOS.")
 	case NoteTrashesNoRead:
-		return T("O Finder cria o .Trashes com modo 1333: ninguém tem leitura (só o root lê), e por isso o toolkit não consegue ler o tamanho. É o caso comum. Cada usuário tem uma subpasta (.Trashes/<uid>), que o toolkit só lê se rodar como root; nada foi apagado.",
-			"Finder creates .Trashes with mode 1333: nobody has read access (only root can read it), so the toolkit cannot read its size. That is the common case. Each user has a subfolder (.Trashes/<uid>), which the toolkit reads only when run as root; nothing was deleted.",
-			"Finder crea .Trashes con modo 1333: nadie tiene lectura (solo root lee), y por eso el toolkit no puede leer el tamaño. Es el caso común. Cada usuario tiene una subcarpeta (.Trashes/<uid>), que el toolkit solo lee si se ejecuta como root; no se borró nada.")
+		return T("O Finder cria o .Trashes com modo 1333: ninguém tem leitura (só o root lê), e por isso o toolkit não consegue ler o tamanho. É o caso comum. Cada usuário tem uma subpasta (.Trashes/<uid>); a do seu usuário não pôde ser aberta com segurança, então nada será apagado aqui.",
+			"Finder creates .Trashes with mode 1333: nobody has read access (only root can read it), so the toolkit cannot read its size. That is the common case. Each user has a subfolder (.Trashes/<uid>); yours could not be opened safely, so nothing will be deleted here.",
+			"Finder crea .Trashes con modo 1333: nadie tiene lectura (solo root lee), y por eso el toolkit no puede leer el tamaño. Es el caso común. Cada usuario tiene una subcarpeta (.Trashes/<uid>); la de su usuario no se pudo abrir con seguridad, así que aquí no se borrará nada.")
 	case NoteIncomplete:
 		return T("A leitura da raiz NÃO terminou (erro ou limite): esta lista está incompleta e nada nela é apagável. Não quer dizer que não há outras lixeiras.",
 			"Reading the root did NOT finish (error or limit): this list is incomplete and nothing in it can be deleted. It does not mean there are no other trash folders.",
@@ -272,7 +272,11 @@ func noteText(code string, l diagfmt.Lang) string {
 	case NoteNone:
 		return T("Nenhuma lixeira nem resto da lista fechada na raiz deste volume.", "No trash folder or leftover from the closed list at the root of this volume.", "Ninguna papelera ni resto de la lista cerrada en la raíz de este volumen.")
 	case NoteHasNotFollows:
-		return T("Há links ou pontos de reanálise dentro: são contados, nunca seguidos, e a pasta não é apagável por inteiro.", "There are links or reparse points inside: counted, never followed, and the folder cannot be deleted as a whole.", "Hay enlaces o puntos de reanálisis dentro: se cuentan, nunca se siguen y la carpeta no se puede borrar entera.")
+		return T("Há links ou pontos de reanálise dentro: são contados e nunca seguidos; ao apagar, só o próprio link sai.", "There are links or reparse points inside: counted and never followed; when deleting, only the link itself goes.", "Hay enlaces o puntos de reanálisis dentro: se cuentan y nunca se siguen; al borrar, solo sale el propio enlace.")
+	case NoteTrashesOwn:
+		return T("O .Trashes (modo 1333) não deixa listar, mas a subpasta do seu usuário (.Trashes/<uid>) deixa: o item é o CONTEÚDO dela, e é só isso que se apaga. Existem outras subpastas, de outros usuários, que o toolkit não vê nem apaga.",
+			"The .Trashes folder (mode 1333) cannot be listed, but your own user's subfolder (.Trashes/<uid>) can: the item is its CONTENTS, and that is all that gets deleted. Other subfolders, of other users, exist that the toolkit neither sees nor deletes.",
+			"La carpeta .Trashes (modo 1333) no se puede listar, pero la subcarpeta de su usuario (.Trashes/<uid>) sí: el elemento es su CONTENIDO, y solo eso se borra. Existen otras subcarpetas, de otros usuarios, que el toolkit ni ve ni borra.")
 	case NoteHasOtherDev:
 		return T("Há outro ponto de montagem dentro: ignorado, e a pasta não é apagável por inteiro.", "There is another mount point inside: ignored, and the folder cannot be deleted as a whole.", "Hay otro punto de montaje dentro: ignorado y la carpeta no se puede borrar entera.")
 	case NoteIdentityLost:

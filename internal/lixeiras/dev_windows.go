@@ -17,3 +17,5 @@ func sysReparse(fi fs.FileInfo) bool {
 	}
 	return false
 }
+
+func sysOwner(fs.FileInfo) (int, bool) { return 0, false }

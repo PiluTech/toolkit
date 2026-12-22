@@ -22,7 +22,7 @@ var (
 )
 
 // Item 3: outro ponto de montagem ou link dentro = não apagável por inteiro, com o motivo, e nunca marcada.
-func TestScanOutroPontoELinkNaoApagaPorInteiro(t *testing.T) {
+func TestScanOutroPontoImpedeELinkNao(t *testing.T) {
 	m := fstest.MapFS{
 		".":                   {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
 		".Trashes":            {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
@@ -37,7 +37,8 @@ func TestScanOutroPontoELinkNaoApagaPorInteiro(t *testing.T) {
 	if e := byName(es, ".Trashes"); e.Deletable || e.DefaultMarked || e.Why != WhyOtherDevice || e.OtherDevice != 1 {
 		t.Errorf(".Trashes com outro ponto: %+v", e)
 	}
-	if e := byName(es, "$RECYCLE.BIN"); e.Deletable || e.DefaultMarked || e.Why != WhyLinks || e.NotFollowed != 1 {
+	// PR 2: o apagar é item a item e remove o próprio link, sem seguir: link dentro NÃO impede mais (outro ponto de montagem, sim)
+	if e := byName(es, "$RECYCLE.BIN"); !e.Deletable || !e.DefaultMarked || e.Why != "" || e.NotFollowed != 1 {
 		t.Errorf("$RECYCLE.BIN com link: %+v", e)
 	}
 	if e := byName(es, ".Trash-1000"); !e.Deletable || !e.DefaultMarked || e.Why != "" {

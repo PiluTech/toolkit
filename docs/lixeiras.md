@@ -1,7 +1,7 @@
 # `toolkit lixeiras`: lixeiras e restos de sistema em SSD externo e pendrive
 
-> **Estado:** PR 1 de 3 (decisão do Paulo, 2026-12-21). **Só ACHA e LISTA** (texto e `--json`). Nada aqui apaga, monta, ejeta ou eleva.
-> O apagar vem no PR 2 (CLI) e a aba da TUI no PR 3. Como a regra do projeto é "nada só na CLI", **nenhuma release sai antes do PR 3**.
+> **Estado:** PR 2 de 3 (decisão do Paulo, 2026-12-21). O PR 1 acha e lista (`toolkit lixeiras`, só leitura); o PR 2 acrescenta o apagar pela
+> linha de comando (`toolkit lixeiras limpar`, seção "Apagar" abaixo). Nada aqui monta, ejeta ou eleva. A aba da TUI vem no PR 3. Como a regra do projeto é "nada só na CLI", **nenhuma release sai antes do PR 3**.
 > O nome do comando é provisório (uma constante só, `lixeirasCommand` em `internal/cli/lixeiras.go`).
 
 ## Para que serve
@@ -100,11 +100,11 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
   Passou do limite de itens, o resultado diz "pelo menos N" (`truncated`).
 - **Lista incompleta** (`incomplete`): erro no meio da leitura da raiz, corte em 200 000 entradas ou tempo esgotado. Volta com nota, **nunca**
   como "nenhuma lixeira", e **nada nela é apagável** (`why="lista-incompleta"`).
-- **Não apagável por inteiro** (`deletable=false`, com `why`): outro ponto de montagem dentro (`outro-ponto`), link/ponto de reanálise/
-  especial dentro (`links`), pasta não lida por inteiro (`nao-lida`), volume somente leitura. **Decisão (PR 1):** nada de exceção para links
-  nesta etapa; o PR 2 apaga a pasta inteira. Se o PR 2 vier a apagar item a item pelo `os.Root`, removendo o próprio link sem segui-lo,
-  essa regra é reaberta lá e documentada aqui. `default_marked` é sempre `false` quando não é apagável.
-- Nome cru lido do diretório fica em `Entry.Raw` (o PR 2 reabre por ele); tela e JSON mostram só `Entry.Name` (escapado por
+- **Não apagável por inteiro** (`deletable=false`, com `why`): outro ponto de montagem dentro (`outro-ponto`), pasta não lida por inteiro
+  (`nao-lida`), leitura cortada (`leitura-cortada`), volume somente leitura, `.Trash-<uid>` de outro usuário no Linux
+  (`outro-usuario`). **Link, ponto de reanálise e item especial dentro NÃO impedem mais (PR 2)**: o apagar é item a item e remove o
+  próprio link, sem seguir (`not_followed` continua só contando). `default_marked` é sempre `false` quando não é apagável.
+- Nome cru lido do diretório fica em `Entry.Raw` (o apagar reabre por ele); tela e JSON mostram só `Entry.Name` (escapado por
   `textsafe`); rótulo do volume, ponto de montagem e mensagens de erro também passam por `textsafe`/`jsonSafe` na saída.
 
 > **Observação medida no teste real:** o macOS cria arquivos `._*` (AppleDouble) ao lado do que se grava em FAT/exFAT. Por isso a pasta
@@ -140,8 +140,8 @@ No `--json` o stdout é só o JSON (o aviso de "lendo" só sai no texto, em stde
 
 `internal/lixeiras/contrato_test.go`: todo comando é `ReadOnly` e sem `Elevate`, de uma lista fechada; o script do Windows só usa
 `Get-*`/`ForEach-Object`/`Where-Object`/`ConvertTo-Json`, ASCII e sem aspas duplas; **nenhum arquivo do pacote chama função que
-escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. O PR 2 acrescenta o apagar num arquivo próprio e esse
-teste passa a conhecer a única exceção.
+escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
+teste passa a conhecer a única exceção (ver "Apagar").
 
 ## Testes
 
@@ -164,9 +164,110 @@ teste passa a conhecer a única exceção.
 3. **macOS** com um SSD/pendrive de verdade e NTFS: `Writable`/`WritableVolume` do NTFS montado, e o aviso de permissão do `.Trashes`.
 4. Trocar os fixtures sintéticos pelas saídas reais.
 
+## Apagar: `toolkit lixeiras limpar` (PR 2)
+
+O comando segue `Hidden` até o PR 3. Apaga **de vez** (não move para outra lixeira).
+
+```
+toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--sim] [--json]
+```
+
+- **Plano:** por volume, só o que está **marcado** (`[x]`): volume, pasta, sistema de origem, itens e tamanho. `--incluir` acrescenta
+  restos de sistema pelo nome da lista (`.Spotlight-V100`, `.fseventsd`, `.TemporaryItems`, `.DS_Store`, `._*`; repetível). Nome
+  desconhecido, "só mostrar" (`System Volume Information`...) ou lixeira dá erro **antes de ler qualquer coisa**. `RECYCLER`, `RECYCLED` e
+  `.Trash` sem prova no conteúdo nunca entram. `--dry-run` mostra e não apaga.
+- **Confirmação:** digitada, com o **nome do volume como exibido**. Rótulo vazio, com caractere não imprimível ou repetido em outro
+  candidato (`NO NAME`) não identifica o volume: vale o ponto de montagem. `--sim` substitui a digitação e **só junto de `--volume`**.
+  Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura.
+- **O plano vale por pouco tempo:** depois da confirmação o volume é aberto, a identidade provada e a raiz lida de novo. Se uma pasta foi
+  trocada (identidade e `ModTime`: `SameFile` sozinho não percebe pasta recriada que herdou o inode) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
+  novo (até 3 vezes). Com `--sim` não há a quem mostrar: **recusa com código ≠ 0**.
+- **`--json`:** o stdout é só o JSON (`dry_run`, `volumes[{volume, plan, result}]`); plano, pergunta e avisos vão para o stderr.
+- **Recusas nunca somem:** volume recusado (imagem, EFI, sistema), NTFS no macOS, somente leitura, lista incompleta, leitura cortada e lixeira
+  bloqueada aparecem com o motivo (texto e `blocked` no `--json`). "Nada marcado para apagar" com código 0 só vale quando a leitura foi
+  completa. Falha da listagem (`skipped`), lista incompleta ou qualquer recusa de um volume pedido por `--volume` saem com código ≠ 0.
+- **Saída:** código ≠ 0 se algo ficou, falhou, foi interrompido ou o plano mudou com `--sim`. Ctrl+C num volume mostra o parcial e **não
+  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: para entre
+  itens (e a cada 64 nomes dentro de uma pasta) e mostra o parcial.
+- **Relatório:** por pasta o que saiu, o que ficou e por quê (`permissao`, `outro-ponto`, `mudou`, `nao-vazia`, `profundidade`, `erro`,
+  `interrompido`), os itens e bytes removidos (`removed_items` conta o que havia **dentro** da pasta, como o plano; `removed_bytes` é a
+  soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`). Sem medida, nada se
+  afirma sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode subir menos ou depois: os dois números são mostrados
+  separados de propósito.
+
+### Como apaga (`internal/lixeiras/apagar.go`, o único arquivo que remove)
+
+1. **Item a item pelo `os.Root` já aberto.** Nunca `RemoveAll`, nunca `Remove` com caminho composto, nunca por caminho. O `os.Root` impede
+   sair do volume, mas **segue link que fica dentro dele**: por isso cada pasta é aberta como uma raiz própria (`OpenRoot`), o descritor aberto
+   é comparado com o que o `Lstat` viu (`os.SameFile`) e só então se apagam nomes de **um** componente, cada um depois do seu `Lstat`.
+   Pasta trocada por link entre o `Lstat` e o `OpenRoot` = "mudou": nada dentro é tocado (teste com gancho nessa janela).
+   **`SameFile` sozinho não basta (achado no CI do Linux):** o ext4 entrega o inode de uma pasta recém-apagada à pasta criada logo depois,
+   então "apagar a pasta e criar `alvo/` + um link `a -> alvo`" dá `SameFile` verdadeiro entre o `Lstat` de antes e o descritor aberto. Por isso
+   há UMA função (`openVerified`, usada pela pasta de topo, por cada subpasta e pelo `.Trashes/<uid>`) que, **com o descritor ainda
+   aberto** (aberto, o inode não pode ser reaproveitado), refaz o `Lstat` do NOME (tem de ser pasta de verdade: nem link, nem
+   junção/ponto de reanálise), exige `SameFile` do nome e do `Lstat` de antes com o `Stat(".")` do descritor, o mesmo dispositivo e o
+   **mesmo `ModTime`** (pega a pasta recriada com o mesmo inode). Na pasta de topo o `ModTime` também é comparado com o do plano
+   (arquivo da lista: `SameFile` + tamanho + `ModTime`). O programa só lê entre as duas leituras (apaga só DENTRO da pasta, depois de
+   conferir), então não muda o `ModTime` que confere; qualquer mudança de verdade na pasta (alguém pôs ou tirou um arquivo) vira "mudou" e o
+   plano é mostrado de novo. Testes: o teste real do Linux (`TestApagarSubpastaTrocadaPorLinkInternoNaoSegue`) e `apagar_inode_test.go`, que
+   força o reaproveitamento com um dublê de `SameFile` que sempre diz "igual" (falha no Mac sem a correção), nos três lugares.
+   **O que ainda sobra da janela:** (a) FAT/exFAT guardam o tempo com resolução de 2 s e inode sintético: uma pasta apagada e recriada na
+   MESMA janela de 2 s, com o mesmo inode, não é percebida (o nome ainda tem de ser pasta de verdade, e link ou junção são pegos); (b) a
+   conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
+   apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
+2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
+   mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
+   inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: volume do
+   sistema, interno, rede, imagem, EFI/Recovery, não montado, sem UUID, truncado, incompleto, somente leitura ou NTFS no macOS chegam a
+   **zero** chamadas de `Remove` (`TestVolumeRecusadoChegaAZeroRemocoes`, cada um por vez).
+3. **Link simbólico, junção e ponto de reanálise:** remove-se o próprio link, sem seguir. **Outro dispositivo dentro:** a leitura já marca a
+   pasta como não apagável (`outro-ponto`); se um ponto de montagem aparecer entre o plano e o apagar, a subpasta não é descida nem apagada e
+   o relatório diz.
+4. **Caso comum no macOS: `.Trashes` com modo 1333.** Ninguém lista a pasta e o `os.Root` recusa atravessá-la (`permission denied`, medido),
+   mas a subpasta do próprio usuário (`.Trashes/<uid>`) deixa. Ela é aberta como raiz própria pelo caminho do ponto de montagem (já provado
+   sem link), com a identidade amarrada: `.Trashes` e `<uid>` são pastas comuns no mesmo dispositivo, `<uid>` é do uid de quem roda, o
+   descritor aberto é o arquivo que o `Lstat` viu, e depois de aberto os dois continuam os mesmos. O **item** passa a ser o conteúdo dela
+   (`sub` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de outros
+   usuários, que o toolkit não vê nem apaga. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
+   **Linux:** só `.Trash-<uid>` do próprio uid vem marcada; a de outro usuário fica `outro-usuario` e não apagável. No macOS e no Windows,
+   onde o dono não faz sentido para esse nome, vale a regra de antes.
+5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
+   fica no relatório. NTFS no macOS e volume somente leitura: recusa com motivo. **Somente leitura do Windows:** decidido **não** abrir
+   exceção neste PR (ela contradiria "só `Root.Remove`"); o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
+6. **Falha no meio:** segue nos outros itens; relatório do que saiu e do que ficou; código de saída ≠ 0. Arquivo que sumiu antes do
+   `Remove` (FAT/exFAT apagam o `._x` junto com o `x`) não é falha.
+
+### Contrato (testado em `contrato_test.go`)
+
+Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `syscall.Unlink`, `Mount()`...), e
+dos imports `os/exec`, `net`, `net/http`, `os/signal`, `reflect`, `unsafe`. A **única** abertura: `Remove` do `*os.Root`, só em
+`apagar.go`, nunca `os.Remove`. `TestContratoAutoteste` roda o verificador sobre trechos violadores e confere que ele pega cada um. O
+Ctrl+C (`os/signal`) fica na CLI.
+
+### Testes do apagar
+
+- `apagar_test.go` e `apagar_gate_test.go`: pasta temporária que o **próprio teste** cria e remove (`t.TempDir`) no papel de volume
+  montado (identidade pelo `st_dev` real dela), com sentinelas fora da lixeira, links para fora e para dentro, pasta trocada por link
+  (topo e subpasta, com gancho entre o `Lstat` e o `OpenRoot`), pasta recriada, falha no meio, Ctrl+C entre itens e dentro da pasta, `.Trashes`
+  1333 com `<uid>` próprio e de outro, e um `Remove` espião que prova **zero** chamadas em cada recusa. Rodam em qualquer SO.
+- `real_apagar_darwin_test.go` (macOS, **só imagens virtuais criadas e desanexadas pelo teste**): exFAT, FAT32, APFS e HFS+; sentinelas
+  fora da lixeira conferidas byte a byte, alvo de link fora do volume, `.Trashes` 1333 (APFS/HFS+) e um **segundo volume no mesmo ponto**
+  (a imagem A é desanexada e a B anexada no mesmo caminho entre o plano e o apagar: zero remoções). Rodar assim, FORA do sandbox:
+  `TOOLKIT_REAL_VOLUME_TEST=1 ~/.maestri-local/build-slot.sh go test ./internal/lixeiras -run 'VolumeVirtual' -v`. Nunca roda `limpar` em
+  disco real, nem com `--dry-run`.
+- `internal/cli/lixeiras_limpar_test.go`: o fluxo da CLI com um volume preparado falso (recusa sem terminal, `--sim` só com `--volume`,
+  `--incluir` inválido antes de tudo, confirmação errada/certa, plano que mudou, saída ≠ 0, JSON limpo, pt/en/es).
+
+## A VERIFICAR em máquina real (apagar)
+
+1. **Windows** (VM com USB): se `Root.Remove` remove arquivo somente-leitura (`Deleteat`); junção/ponto de reanálise saindo como o próprio
+   ponto; `os.SameFile` entre o `Lstat` do `Root` e o `Stat(".")` do descritor (identidade por arquivo); `GetDiskFreeSpaceEx`.
+2. **Linux** (pendrive/SSD USB): `statfs`, a identidade por `st_dev`, `.Trash-<uid>` do próprio uid e de outro.
+3. **macOS** com SSD/pendrive **de verdade**: a permissão de "Volumes removíveis" para `.Trashes/<uid>`, o `.Trashes` 1333 criado pelo
+   Finder (aqui foi criado com `chmod 1333` num volume virtual), o dono real de `.Trashes/<uid>` em volume exFAT/HFS+ com "ignorar
+   propriedade", e o quanto o livre sobe em APFS com snapshots.
+4. NTFS no macOS (só leitura): recusa com motivo, não testado com disco NTFS real.
+
 ## Próximos PRs
 
-- **PR 2:** `toolkit lixeiras apagar` (e `--dry-run`): apagar relativo ao diretório aberto (`os.Root`), identidade reconferida entre o
-  plano e a execução, tela com pasta/origem/tamanho/itens, confirmação com foco em Cancelar, `--yes` sem terminal, falha em um item não
-  derruba os outros e o resultado diz o que sobrou e por quê.
-- **PR 3:** aba na TUI com a mesma capacidade. Só então sai release.
+- **PR 3:** aba na TUI com a mesma capacidade (plano, confirmação digitada, relatório). Só então sai release.

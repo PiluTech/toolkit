@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/PiluTech/toolkit/internal/textsafe"
@@ -50,6 +51,11 @@ type Options struct {
 	Fold     bool // o sistema de arquivos não distingue maiúsculas
 	ReadOnly bool // volume montado somente leitura: mostra, nunca marca como apagável
 	Limits   Limits
+	// GOOS e UID (com UIDKnown) são o sistema e o usuário que rodam o toolkit: só eles decidem o que é "do próprio usuário"
+	// (.Trash-<uid> no Linux, .Trashes/<uid> no macOS). Sem UIDKnown nada é "do próprio usuário".
+	GOOS     string
+	UID      int
+	UIDKnown bool
 }
 
 // ScanRoot lê a RAIZ de um volume já aberto (fsys é a raiz: o *os.Root na vida real, MapFS nos testes) e devolve as
@@ -157,6 +163,7 @@ func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev u
 		return fail(e, err), nil
 	}
 	e.Kind = kindOf(fi)
+	e.ident = fi
 	if e.Kind == "link" || e.Kind == "outro" {
 		e.State = StateIgnored // link ou especial no lugar da pasta: nunca seguido, nunca apagável
 		return e, nil
@@ -174,10 +181,23 @@ func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev u
 	if e.Kind == "pasta" {
 		e.NoRead = fi.Mode().Perm()&0o444 == 0
 	}
-	if e.Kind == "arquivo" {
+	handled := false
+	if e.Kind == "pasta" && e.NoRead && spec.Key == ".Trashes" && o.GOOS == "darwin" && o.UIDKnown {
+		// .Trashes com modo 1333 (o Finder): só a subpasta do próprio usuário deixa listar; o item passa a ser o CONTEÚDO dela
+		h, err := scanOwnTrashes(ctx, fsys, name, rootDev, rootKnown, o, &e)
+		if err != nil {
+			return e, err
+		}
+		handled = h
+	}
+	switch {
+	case e.Kind == "arquivo":
 		e.Items, e.Bytes = 1, fi.Size()
-	} else if err := walk(ctx, fsys, name, rootDev, rootKnown, o.Limits, &e); err != nil {
-		return e, err
+	case handled:
+	default:
+		if err := walk(ctx, fsys, name, rootDev, rootKnown, o.Limits, &e); err != nil {
+			return e, err
+		}
 	}
 	if ambiguous[spec.Key] {
 		e.Evidence = e.State == StateOK && trashEvidence(fsys, name, spec.Key)
@@ -186,13 +206,22 @@ func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev u
 	return e, nil
 }
 
+// ownTrashUID: o nome é ".Trash-<uid>" e o uid é o do usuário que roda (sem zeros à esquerda, sem outra forma de escrever).
+func ownTrashUID(raw string, o Options) bool {
+	const p = ".trash-"
+	if !o.UIDKnown || len(raw) <= len(p) {
+		return false
+	}
+	return raw[len(p):] == strconv.Itoa(o.UID)
+}
+
 // ambiguous são os nomes que também aparecem como pasta comum de usuário: só valem como lixeira com prova no conteúdo.
 var ambiguous = map[string]bool{"RECYCLER": true, "RECYCLED": true, ".Trash": true}
 
 // decide fixa Deletable, DefaultMarked e Why. A classificação manda primeiro (só mostrar nunca apaga); depois o estado da
-// leitura, o volume, e o que há dentro: outro ponto de montagem ou link/ponto de reanálise/especial impedem apagar a pasta
-// por INTEIRO (decisão do PR 1: o PR 2 apaga a pasta toda; item a item pelo os.Root fica como alternativa a decidir lá, e
-// só então essa regra muda). Nunca vem marcada o que não é apagável.
+// leitura, o volume, e o que há dentro: outro ponto de montagem impede apagar a pasta por INTEIRO. Link, ponto de reanálise e
+// item especial dentro NÃO impedem mais (PR 2): o apagar é item a item e remove o próprio link, sem seguir. Nunca vem marcada
+// o que não é apagável.
 func decide(e *Entry, spec Spec, o Options) {
 	e.Deletable = spec.Deletable
 	switch {
@@ -204,8 +233,8 @@ func decide(e *Entry, spec Spec, o Options) {
 		e.Deletable, e.Why = false, WhyReadOnly
 	case e.OtherDevice > 0:
 		e.Deletable, e.Why = false, WhyOtherDevice
-	case e.NotFollowed > 0:
-		e.Deletable, e.Why = false, WhyLinks
+	case spec.Key == ".Trash-<uid>" && o.GOOS == "linux" && !ownTrashUID(e.Raw, o):
+		e.Deletable, e.Why = false, WhyOtherUser // a lixeira de outro usuário não é nossa
 	case e.Truncated:
 		e.Deletable, e.Why = false, WhyTruncated // leitura cortada (MaxItems/MaxDepth): o que há dentro não foi visto por inteiro
 	}
