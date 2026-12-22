@@ -126,10 +126,39 @@ var bannedMethods = map[string]bool{
 	"Unmount": true, "Mount": true, "Eject": true, "Remove": true,
 	// escrita em arquivo e processo (o pacote só lê; quem escreve em buffer usa append)
 	"Write": true, "WriteAt": true, "WriteString": true, "Pwrite": true, "Pwritev": true, "Writev": true, "ReadFrom": true,
+	"FindProcess": true, "Kill": true, "Signal": true,
 	"StartProcess": true, "Exec": true, "ForkExec": true, "Syscall": true, "Syscall6": true, "RawSyscall": true, "RawSyscall6": true,
 }
 
-var bannedImports = map[string]bool{"os/exec": true, "net/http": true, "net": true, "os/signal": true, "reflect": true, "unsafe": true, "plugin": true}
+// allowedImports é a lista PERMITIDA de imports do pacote (fora dos testes): o que não está aqui é violação, seja um pacote de
+// exec de fora (golang.org/x/sys/execabs), rede, reflect ou unsafe. Import com ponto e `import "C"` são sempre recusados.
+var allowedImports = map[string]bool{
+	"bytes": true, "context": true, "encoding/json": true, "encoding/xml": true, "errors": true, "fmt": true, "io": true, "io/fs": true,
+	"os": true, "path": true, "path/filepath": true, "sort": true, "strconv": true, "strings": true, "syscall": true, "time": true,
+	"golang.org/x/sys/unix": true, "golang.org/x/sys/windows": true,
+	"github.com/PiluTech/toolkit/internal/diagfmt":  true,
+	"github.com/PiluTech/toolkit/internal/exec":     true,
+	"github.com/PiluTech/toolkit/internal/platform": true,
+	"github.com/PiluTech/toolkit/internal/recipes":  true,
+	"github.com/PiluTech/toolkit/internal/textsafe": true,
+}
+
+const execPath = "github.com/PiluTech/toolkit/internal/exec"
+
+// Os únicos comandos que o pacote pode pedir ao runner: o diskutil do macOS (caminho absoluto), o lsblk do Linux (achado por
+// LookPath("lsblk")) e o PowerShell do Windows (montado por recipes.BuildCmd, sem Name literal).
+var (
+	allowedCmdLits   = map[string]bool{"/usr/sbin/diskutil": true}
+	allowedCmdIdents = map[string]bool{"diskutil": true, "lsblk": true}
+)
+
+func isStringLit(e ast.Expr) (string, bool) {
+	bl, ok := e.(*ast.BasicLit)
+	if !ok || bl.Kind != token.STRING {
+		return "", false
+	}
+	return strings.Trim(bl.Value, "`\""), true
+}
 
 var errnoName = regexp.MustCompile(`^E[A-Z0-9]+$`)
 
@@ -158,21 +187,33 @@ func sourceViolations(name, src string) []string {
 		return []string{name + ": não compila: " + err.Error()}
 	}
 	sysNames := map[string]string{} // nome local do import -> caminho (syscall, x/sys)
+	osNames := map[string]bool{"os": true}
+	execNames := map[string]bool{}
 	for _, im := range f.Imports {
 		p := strings.Trim(im.Path.Value, `"`)
-		if bannedImports[p] {
-			out = append(out, name+" importa "+p)
+		local := p[strings.LastIndex(p, "/")+1:]
+		if im.Name != nil {
+			local = im.Name.Name
+		}
+		switch {
+		case local == ".":
+			out = append(out, name+": import com ponto de "+p+" esconde o que é chamado")
+			continue
+		case p == "C":
+			out = append(out, name+": import \"C\" é proibido")
+			continue
+		case !allowedImports[p]:
+			out = append(out, name+" importa "+p+", fora da lista permitida")
+			continue
 		}
 		if _, sys := sysAllowed[p]; sys {
-			local := p[strings.LastIndex(p, "/")+1:]
-			if im.Name != nil {
-				local = im.Name.Name
-			}
-			if local == "." {
-				out = append(out, name+": import com ponto de "+p+" esconde o que é chamado")
-				continue
-			}
 			sysNames[local] = p
+		}
+		if p == "os" {
+			osNames[local] = true
+		}
+		if p == execPath {
+			execNames[local] = true
 		}
 	}
 	calls := map[*ast.SelectorExpr]bool{}
@@ -185,6 +226,7 @@ func sourceViolations(name, src string) []string {
 		return true
 	})
 	ast.Inspect(f, func(n ast.Node) bool {
+		out = append(out, commandViolations(name, n, execNames)...)
 		se, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
@@ -206,7 +248,7 @@ func sourceViolations(name, src string) []string {
 		if se.Sel.Name == "Remove" {
 			if name != removeFile {
 				out = append(out, fmt.Sprintf("%s: Remove só é permitido em %s", name, removeFile))
-			} else if id, ok := se.X.(*ast.Ident); ok && (id.Name == "os" || id.Name == "syscall" || id.Name == "unix") {
+			} else if id, ok := se.X.(*ast.Ident); ok && (osNames[id.Name] || id.Name == "syscall" || id.Name == "unix") {
 				out = append(out, fmt.Sprintf("%s: %s.Remove é proibido: só o Remove do *os.Root", name, id.Name))
 			}
 			return true
@@ -215,6 +257,82 @@ func sourceViolations(name, src string) []string {
 		return true
 	})
 	return out
+}
+
+// commandViolations confere, no pacote inteiro, o que vai ao runner: `.run(ctx, cmd, ...)` só com os comandos da lista, `.Run`
+// só pelo exec.ReadOnlyRunner, `LookPath` só de lsblk e literal exec.Cmd sem comando de fora nem Elevate.
+func commandViolations(name string, n ast.Node, execNames map[string]bool) []string {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		se, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil
+		}
+		switch se.Sel.Name {
+		case "run":
+			if len(x.Args) < 2 {
+				return nil
+			}
+			if lit, ok := isStringLit(x.Args[1]); ok && allowedCmdLits[lit] {
+				return nil
+			}
+			if id, ok := x.Args[1].(*ast.Ident); ok && allowedCmdIdents[id.Name] {
+				return nil
+			}
+			return []string{name + ": run com comando fora da lista fechada"}
+		case "Run":
+			if c, ok := se.X.(*ast.CallExpr); ok {
+				if f, ok := c.Fun.(*ast.SelectorExpr); ok && f.Sel.Name == "ReadOnlyRunner" {
+					if id, ok := f.X.(*ast.Ident); ok && execNames[id.Name] {
+						return nil
+					}
+				}
+			}
+			return []string{name + ": Run direto no runner: só pelo exec.ReadOnlyRunner"}
+		case "LookPath":
+			if len(x.Args) == 1 {
+				if lit, ok := isStringLit(x.Args[0]); ok && lit == "lsblk" {
+					return nil
+				}
+			}
+			return []string{name + ": LookPath de comando fora da lista fechada"}
+		}
+	case *ast.CompositeLit:
+		se, ok := x.Type.(*ast.SelectorExpr)
+		if !ok || se.Sel.Name != "Cmd" {
+			return nil
+		}
+		if id, ok := se.X.(*ast.Ident); !ok || !execNames[id.Name] {
+			return nil
+		}
+		var out []string
+		for _, el := range x.Elts {
+			kv, ok := el.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, _ := kv.Key.(*ast.Ident)
+			if key == nil {
+				continue
+			}
+			switch key.Name {
+			case "Name":
+				if lit, ok := isStringLit(kv.Value); ok && allowedCmdLits[lit] {
+					continue
+				}
+				if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "name" {
+					continue // o parâmetro de Deps.run, cujas chamadas são conferidas acima
+				}
+				out = append(out, name+": exec.Cmd com comando fora da lista fechada")
+			case "Elevate":
+				if id, ok := kv.Value.(*ast.Ident); !ok || id.Name != "false" {
+					out = append(out, name+": exec.Cmd com Elevate")
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // Nenhum arquivo do pacote (fora dos testes) escreve, apaga, renomeia, muda permissão, abre processo ou fala com a rede; só
@@ -278,6 +396,21 @@ func TestContratoAutoteste(t *testing.T) {
 		{"WriteFile", "x.go", `package p; import "os"; func f() { os.WriteFile("a", nil, 0) }`, 1},
 		{"mount(2)", "x.go", `package p; func f(u U) { u.Mount("a") }`, 1},
 		{"import proibido", "x.go", `package p; import "os/exec"`, 1},
+		{"dot-import de os", "x.go", `package p; import . "os"; func f() { Remove("a") }`, 1},
+		{"apelido de os em apagar.go", removeFile, `package p; import o "os"; func f() { o.Remove("a") }`, 1},
+		{"import C", "x.go", `package p; import "C"`, 1},
+		{"execabs de fora", "x.go", `package p; import "golang.org/x/sys/execabs"; var _ = execabs.Command`, 1},
+		{"FindProcess e Kill", "x.go", `package p; import "os"; func f() { os.FindProcess(1).Kill() }`, 2},
+		{"import fora da lista", "x.go", `package p; import "archive/tar"`, 1},
+		{"runner com comando fora da lista", "x.go", `package p; func f(d D) { d.run(nil, "/bin/rm", "-rf", "x") }`, 1},
+		{"runner com ident fora da lista", "x.go", `package p; func f(d D) { d.run(nil, rm, "x") }`, 1},
+		{"Cmd literal com comando fora da lista", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{Name: "/bin/rm"}`, 1},
+		{"Cmd literal com Elevate", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{Name: name, Elevate: true}`, 1},
+		{"Run direto no runner", "x.go", `package p; func f(d D) { d.Runner.Run(nil, c) }`, 1},
+		{"LookPath de outro comando", "x.go", `package p; func f(d D) { d.Runner.LookPath("rm") }`, 1},
+		{"runner da lista (literal)", "x.go", `package p; func f(d D) { d.run(nil, "/usr/sbin/diskutil", "info") }`, 0},
+		{"runner da lista (ident)", "x.go", `package p; func f(d D) { d.run(nil, diskutil, "info"); d.run(nil, lsblk, "-J") }`, 0},
+		{"Run pelo ReadOnlyRunner", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; func f(d D) { exec.ReadOnlyRunner(d.Runner).Run(nil, c) }`, 0},
 		{"Remove do root em apagar.go é a exceção", removeFile, `package p; func f(r R) { r.Remove("a") }`, 0},
 		{"campo Mount não é chamada", "x.go", `package p; func f(v V) string { return v.Mount }`, 0},
 		{"leitura", "x.go", `package p; import "os"; func f() { os.Lstat("a") }`, 0},

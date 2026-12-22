@@ -244,8 +244,11 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
 ### Contrato (testado em `contrato_test.go`)
 
 Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `Mount()`, `os.StartProcess`,
-`f.Write`/`WriteAt`/`WriteString`/`Pwrite`, `Exec`/`ForkExec`/`Syscall`...), e dos imports `os/exec`, `net`, `net/http`, `os/signal`,
-`reflect`, `unsafe`. **`syscall` e `golang.org/x/sys` (unix, windows) funcionam por lista PERMITIDA**, não por lista de nomes
+`f.Write`/`WriteAt`/`WriteString`/`Pwrite`, `Exec`/`ForkExec`/`Syscall`, `os.FindProcess`/`Kill`/`Signal`...). Os **imports** também são por lista
+PERMITIDA (`allowedImports`): qualquer pacote fora dela (um exec de fora como `golang.org/x/sys/execabs`, rede, `reflect`, `unsafe`) é
+violação; import com ponto e `import "C"` são sempre recusados; apelido de `os` é resolvido como o de `syscall`. O que vai ao runner é
+conferido no pacote inteiro: `run(ctx, cmd, ...)` só com `diskutil`/`lsblk`, `.Run` só pelo `exec.ReadOnlyRunner`, `LookPath` só de
+`lsblk`, e literal `exec.Cmd` sem comando de fora nem `Elevate`. **`syscall` e `golang.org/x/sys` (unix, windows) funcionam por lista PERMITIDA**, não por lista de nomes
 proibidos: qualquer nome desses pacotes fora da lista (tipos `Stat_t`/`Statfs_t`/`Errno`, constantes de erro `E*`, e só as chamadas de
 leitura que o pacote já usa: `Statfs`, `GetFileInformationByHandle`, `GetFinalPathNameByHandle`, `GetDiskFreeSpaceEx`...) é violação, com
 apelido de import ou não (import com ponto também é recusado). A **única** abertura: `Remove` do `*os.Root`, só em `apagar.go`, nunca
