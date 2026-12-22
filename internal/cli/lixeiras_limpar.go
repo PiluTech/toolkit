@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -119,7 +120,7 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 		failed = append(failed, T("leitura incompleta", "incomplete read", "lectura incompleta")) // nada de "nada a apagar" com sucesso
 	}
 	interrupted := false
-	for _, vr := range rep.Volumes {
+	for i, vr := range rep.Volumes {
 		lines, blocking := lixeiras.Blocked(vr, lang)
 		if len(lines) > 0 && (vr.Volume.Eligible || f.volume != "") {
 			_, _ = fmt.Fprintf(planOut, "\n%s: %s\n", T("Volume", "Volume", "Volumen"), textsafe.Line(volumeLabel(vr.Volume)))
@@ -150,17 +151,18 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 			vo.Err = textsafe.Line(err.Error())
 			failed = append(failed, volumeLabel(vr.Volume))
 			_, _ = fmt.Fprintf(errOut, "! %s: %s\n", volumeLabel(vr.Volume), textsafe.Line(err.Error()))
-		} else if vo.Result != nil && !vo.Result.OK() {
+		} else if vo.Result != nil && !vo.Result.OK() && !vo.Result.Complete() {
 			failed = append(failed, volumeLabel(vr.Volume))
 		}
 		outs = append(outs, vo)
 		if vo.Result != nil && vo.Result.Interrupted {
-			interrupted = true
+			interrupted = slices.ContainsFunc(rep.Volumes[i+1:], func(r lixeiras.VolumeReport) bool { return r.Volume.Eligible })
 			break // Ctrl+C: não pergunta pelo volume seguinte
 		}
 	}
 	if interrupted {
-		_, _ = fmt.Fprintln(errOut, T("Interrompido: os outros volumes não foram tocados.", "Interrupted: the other volumes were not touched.", "Interrumpido: los demás volúmenes no se tocaron."))
+		_, _ = fmt.Fprintln(errOut, T("Interrompido: os volumes seguintes não foram tocados.", "Interrupted: the following volumes were not touched.", "Interrumpido: los volúmenes siguientes no se tocaron."))
+		failed = append(failed, T("interrompido", "interrupted", "interrumpido"))
 	}
 	if len(outs) == 0 && len(failed) == 0 {
 		_, _ = fmt.Fprintln(planOut, T("Nada marcado para apagar (a leitura foi completa).", "Nothing marked for deletion (the read was complete).", "Nada marcado para borrar (la lectura fue completa)."))
@@ -239,6 +241,8 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 			return errors.New(T("o disco saiu: nada foi apagado", "the disk is gone: nothing was deleted", "el disco salió: no se borró nada"))
 		case errors.Is(err, lixeiras.ErrQuery) || errors.Is(err, context.DeadlineExceeded):
 			return errors.New(T("não consegui conferir o disco agora. Nada foi apagado; tente de novo", "could not check the disk right now. Nothing was deleted; try again", "no pude comprobar el disco ahora. No se borró nada; inténtelo de nuevo"))
+		case errors.Is(err, lixeiras.ErrIdentity):
+			return errors.New(T("o disco naquele ponto não é o que foi lido (ou não deu para confirmar): nada foi apagado", "the disk at that mount point is not the one that was read (or it could not be confirmed): nothing was deleted", "el disco en ese punto no es el que se leyó (o no se pudo confirmar): no se borró nada"))
 		}
 		return err
 	}

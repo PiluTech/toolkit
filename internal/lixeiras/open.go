@@ -102,7 +102,13 @@ func (d Deps) reconfirm(ctx context.Context, goos string, v Volume, retryGone bo
 		return fmt.Errorf("conferência interrompida: %w", ctx.Err())
 	case <-time.After(pause):
 	}
-	if err = d.compareIdentity(ctx, goos, v); err != nil || check == nil {
+	first := err
+	err = d.compareIdentity(ctx, goos, v)
+	// consulta que falhou seguida de ausência são UMA ausência só: não dá para afirmar que o disco saiu
+	if errors.Is(first, ErrQuery) && errors.Is(err, ErrGone) {
+		return fmt.Errorf("%w: a nova consulta não achou o volume, e a anterior tinha falhado", ErrQuery)
+	}
+	if err != nil || check == nil {
 		return err
 	}
 	if cerr := check(); cerr != nil {

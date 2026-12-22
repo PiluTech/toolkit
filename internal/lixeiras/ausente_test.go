@@ -120,6 +120,8 @@ func goneFixture(t *testing.T, firstTop string, lists ...string) (*volFix, *Prep
 				replies[i] = exectest.Exit(0, plistXML(macList(leaf("disk5s1", f.dir))))
 			case "vazia":
 				replies[i] = listEmpty()
+			case "erro":
+				replies[i] = exectest.Exit(1, "")
 			}
 		}
 		info := macInfo(Dict{"MountPoint": f.dir, "VolumeUUID": f.v.UUID})
@@ -195,5 +197,25 @@ func TestExecuteCancelarNaPausaEInterrompidoAntesDeApagar(t *testing.T) {
 		if s := ResultText(res, lang); !strings.Contains(s, want) || strings.Contains(s, "(Ctrl+C)") {
 			t.Errorf("%v: %s", lang, s)
 		}
+	}
+}
+
+func TestExecuteConsultaFalhaDepoisDeRemoverPastaVazia(t *testing.T) {
+	f, p, _ := goneFixture(t, "", "ok", "erro", "erro")
+	res := p.Execute(context.Background())
+	if !res.QueryFailed || res.Untouched || res.RemovedItems != 0 || res.Items[0].Status != StatusDone || exists(f.path("$RECYCLE.BIN")) {
+		t.Fatalf("res = %+v", res)
+	}
+	if !res.Removed() || res.Complete() {
+		t.Errorf("Removed=%v Complete=%v: a pasta vazia saiu e a outra ficou", res.Removed(), res.Complete())
+	}
+}
+
+// Erro e depois ausência não são duas ausências: o disco não "saiu".
+func TestExecuteConsultaFalhaEDepoisVazioNaoDizQueSaiu(t *testing.T) {
+	_, p, _ := goneFixture(t, "S-1/$I1", "erro", "vazia")
+	res := p.Execute(context.Background())
+	if res.Gone || !res.QueryFailed || !res.Untouched {
+		t.Fatalf("res = %+v", res)
 	}
 }

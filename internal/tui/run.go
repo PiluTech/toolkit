@@ -35,6 +35,8 @@ type SignalError struct {
 	// NothingDeleted: o apagar nem começou (interrompido ou recusado na preparação).
 	NothingDeleted bool
 	Lang           diagfmt.Lang
+	// Completed: o apagar tinha terminado por inteiro quando o sinal chegou.
+	Completed bool
 }
 
 // Error só diz o que aconteceu: fala em relatório quando ele existe e foi impresso (SIGHUP não imprime: o terminal se foi) e só
@@ -52,6 +54,8 @@ func (e *SignalError) Error() string {
 		return head + T("interrompido antes de apagar: nada foi apagado", "interrupted before deleting: nothing was deleted", "interrumpido antes de borrar: no se borró nada")
 	case e.Report == "" || e.Signal == syscall.SIGHUP:
 		return head + reread
+	case e.Completed:
+		return head + T("o apagar já tinha terminado; o relatório mostra o que saiu", "the deletion had already finished; the report shows what was removed", "el borrado ya había terminado; el informe muestra lo que salió")
 	}
 	return head + T("o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou", "the deletion stopped between items; the partial report shows what was removed and what is left", "el borrado se detuvo entre elementos; el informe parcial muestra lo que salió y lo que quedó")
 }
@@ -140,7 +144,7 @@ func runBuilt(parent context.Context, o Options, popts []tea.ProgramOption, tabs
 	if m.SignalBusy() {
 		running := m.signalRunning() // o prazo pode estourar junto com o fim do apagar: aí vale o fim
 		se := &SignalError{Report: m.FinalReport(), TimedOut: running && timedOut.Load(), Unfinished: running}
-		se.NothingDeleted, se.Lang = m.signalDetail()
+		se.NothingDeleted, se.Completed, se.Lang = m.signalDetail()
 		if s, ok := got.Load().(*os.Signal); ok {
 			se.Signal = *s
 		}

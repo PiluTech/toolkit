@@ -143,7 +143,7 @@ func TestLixBackendPlanoMudouMostraDeNovoAteTresVezes(t *testing.T) {
 func TestLixBackendDiscoQueSaiViraErrLixGone(t *testing.T) {
 	deps, _, _ := lixTUIDeps(t, "")
 	deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
-		return nil, lixeiras.ErrIdentity
+		return nil, lixeiras.ErrGone
 	}
 	be := &lixBackend{deps: deps, lang: deps.diagLang()}
 	p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))

@@ -87,7 +87,9 @@ type Result struct {
 	// Gone: o que abortou foi o disco não aparecer mais (duas consultas), antes de apagar qualquer coisa.
 	Gone bool `json:"gone,omitempty"`
 	// Untouched: nenhum Remove chegou a ser chamado.
-	Untouched    bool  `json:"untouched,omitempty"`
+	Untouched bool `json:"untouched,omitempty"`
+	// AnyRemoved: algum Remove deu certo (vale também para pasta vazia, que não entra em RemovedItems).
+	AnyRemoved   bool  `json:"any_removed,omitempty"`
 	RemovedItems int   `json:"removed_items"`
 	RemovedBytes int64 `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
 	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
@@ -100,6 +102,22 @@ type Result struct {
 // OK diz se tudo o que foi planejado saiu por inteiro.
 func (r *Result) OK() bool {
 	if r.Interrupted || r.Aborted != "" {
+		return false
+	}
+	for _, it := range r.Items {
+		if it.Status != StatusDone {
+			return false
+		}
+	}
+	return true
+}
+
+// Removed diz se algo saiu do disco. É o que decide a frase "nada foi apagado", nunca a contagem de itens.
+func (r *Result) Removed() bool { return r.AnyRemoved || r.RemovedItems > 0 }
+
+// Complete diz se tudo o que o plano tinha saiu (ou já não existia).
+func (r *Result) Complete() bool {
+	if r.Aborted != "" || len(r.Items) == 0 {
 		return false
 	}
 	for _, it := range r.Items {
@@ -300,6 +318,8 @@ type Prepared struct {
 	want   func(Entry) bool
 	// touched: algum Remove já foi chamado. A partir daí o volume ausente aborta sem nova consulta.
 	touched bool
+	// removed: algum Remove deu certo.
+	removed bool
 }
 
 // Items é o plano atual (o que a leitura mais recente selecionou).
@@ -488,7 +508,7 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		res.RemovedItems += it.RemovedItems
 		res.RemovedBytes += it.RemovedBytes
 	}
-	res.Untouched = !p.touched
+	res.Untouched, res.AnyRemoved = !p.touched, p.removed
 	// o livre é MEDIDO antes e depois (a medida final não usa o contexto: roda também depois do Ctrl+C)
 	if after, err := free(p.root); err == nil && errBefore == nil {
 		res.FreeBefore, res.FreeAfter, res.Measured = before, after, true
@@ -535,7 +555,7 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 		return
 	}
 	rootDev, rootKnown := deviceOf(rfi)
-	t := &tally{ctx: ctx, deps: p.deps, touched: &p.touched, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
+	t := &tally{ctx: ctx, deps: p.deps, touched: &p.touched, anyRemoved: &p.removed, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
 
 	switch {
 	case e.Sub != "":
@@ -638,6 +658,7 @@ type tally struct {
 	leftMore    int
 	interrupted bool
 	touched     *bool
+	anyRemoved  *bool
 }
 
 func (t *tally) addLeft(rel, code string, err error) {
@@ -659,6 +680,7 @@ func (t *tally) remove(dir *os.Root, name, rel string, fi fs.FileInfo) {
 	err := t.deps.rm(dir, name)
 	switch {
 	case err == nil:
+		*t.anyRemoved = true
 		t.removed++
 		if fi != nil && fi.Mode().IsRegular() {
 			t.bytes += fi.Size()

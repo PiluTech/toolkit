@@ -257,16 +257,19 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 	return tui.LixExec{Result: b.result(res)}, nil
 }
 
-// openErr traduz a falha de abrir o volume: disco que saiu ou trocado vira ErrLixGone; consulta que falhou ou estourou o prazo
-// vira ErrLixQuery (nada foi apagado em nenhum dos dois).
+// openErr traduz a falha de abrir o volume: disco que saiu vira ErrLixGone; outro disco no lugar, ErrLixSwapped; consulta que
+// falhou ou estourou o prazo, ErrLixQuery (nada foi apagado em nenhum dos três).
 func (b *lixBackend) openErr(err error) error {
 	msg := textsafe.Line(err.Error())
 	if errors.Is(err, lixeiras.ErrQuery) || errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %s", tui.ErrLixQuery, msg)
 	}
-	gone := errors.Is(err, lixeiras.ErrIdentity) || errors.Is(err, lixeiras.ErrNotCandidate) || errors.Is(err, lixeiras.ErrMountLink) || errors.Is(err, fs.ErrNotExist)
-	if gone {
+	// ErrGone também é ErrIdentity: a ausência é decidida primeiro
+	if errors.Is(err, lixeiras.ErrGone) || errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s", tui.ErrLixGone, msg)
+	}
+	if errors.Is(err, lixeiras.ErrIdentity) || errors.Is(err, lixeiras.ErrNotCandidate) || errors.Is(err, lixeiras.ErrMountLink) {
+		return fmt.Errorf("%w: %s", tui.ErrLixSwapped, msg)
 	}
 	return errors.New(msg)
 }
@@ -275,26 +278,36 @@ func (b *lixBackend) openErr(err error) error {
 func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 	l := b.lang
 	T := b.T
-	out := &tui.LixResult{Text: lixeiras.ResultText(r, l)}
+	out := &tui.LixResult{Text: lixeiras.ResultText(r, l), Untouched: r.Untouched, Complete: r.Complete()}
 	size := diagfmt.Bytes(uint64(max(r.RemovedBytes, 0)), false, l)
+	// as frases saem do que ACONTECEU (algo saiu? algo ficou? algum Remove foi chamado?), nunca só da contagem de itens
 	switch {
-	case r.OK():
+	case r.Complete() && !r.Removed():
+		out.Kind = tui.ResultInfo
+		out.Title = T("Nada foi apagado: já não havia o que apagar", "Nothing was deleted: there was nothing left to delete", "No se borró nada: ya no había qué borrar")
+	case r.OK() || r.Complete():
 		out.Kind = tui.ResultOK
 		out.Title = fmt.Sprintf(T("Apagado: %d itens · %s", "Deleted: %d items · %s", "Borrado: %d elementos · %s"), r.RemovedItems, size)
 	case r.RemovedItems > 0:
 		out.Kind = tui.ResultPartial
 		out.Title = fmt.Sprintf(T("Apagado em parte: %d itens · %s; algo ficou", "Partly deleted: %d items · %s; something was left", "Borrado en parte: %d elementos · %s; algo quedó"), r.RemovedItems, size)
+	case r.Removed():
+		out.Kind = tui.ResultPartial
+		out.Title = T("Apagado em parte: algo ficou", "Partly deleted: something was left", "Borrado en parte: algo quedó")
 	default:
 		out.Kind = tui.ResultError
 		out.Title = T("Nada foi apagado", "Nothing was deleted", "No se borró nada")
 	}
-	if r.Interrupted && r.Untouched && !r.BySystem {
+	if r.Interrupted && r.Untouched && !r.Complete() {
 		out.Kind = tui.ResultInfo
 		out.Title = T("Interrompido antes de apagar: nada foi apagado", "Interrupted before deleting: nothing was deleted", "Interrumpido antes de borrar: no se borró nada")
 		out.Lines = []string{T("Relatório inteiro na tela (Esc volta).", "Full report on screen (Esc goes back).", "Informe completo en pantalla (Esc vuelve).")}
 		return out
 	}
-	if r.Interrupted {
+	switch {
+	case r.Interrupted && r.Complete():
+		out.Lines = append(out.Lines, T("A interrupção chegou com o apagar já terminado: nada ficou.", "The interruption came after the deletion had finished: nothing was left.", "La interrupción llegó con el borrado ya terminado: no quedó nada."))
+	case r.Interrupted:
 		out.Kind = tui.ResultPartial
 		if r.BySystem {
 			out.Lines = append(out.Lines, T("Interrompido pelo sistema: o relatório mostra o parcial.", "Interrupted by the system: the report shows the partial result.", "Interrumpido por el sistema: el informe muestra el parcial."))
@@ -317,9 +330,11 @@ func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 	if r.Aborted != "" {
 		out.Kind = tui.ResultError
 		switch {
+		case !r.QueryFailed && r.Untouched:
+			out.Lines = append(out.Lines, T("Não deu para confirmar o volume: nada foi apagado.", "Could not confirm the volume: nothing was deleted.", "No se pudo confirmar el volumen: no se borró nada."))
 		case !r.QueryFailed:
 			out.Lines = append(out.Lines, T("A identidade do volume falhou no meio: o resto não foi tocado.", "The volume identity failed midway: the rest was not touched.", "La identidad del volumen falló a mitad: el resto no se tocó."))
-		case r.RemovedItems > 0:
+		case !r.Untouched:
 			out.Lines = append(out.Lines, T("Não consegui conferir o disco no meio: o resto não foi tocado.", "Could not check the disk midway: the rest was not touched.", "No pude comprobar el disco a mitad: el resto no se tocó."))
 		default: // nada saiu: só a frase, sem "identidade" nem medida de espaço
 			out.Title = T("Não consegui conferir o disco agora", "Could not check the disk right now", "No pude comprobar el disco ahora")

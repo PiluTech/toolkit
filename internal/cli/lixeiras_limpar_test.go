@@ -322,7 +322,7 @@ func TestLimparInterrompidoNaoPerguntaPeloProximoVolume(t *testing.T) {
 	if err == nil || fp.executed != 1 || *prep != 1 {
 		t.Fatalf("err=%v executed=%d prepares=%d\n%s", err, fp.executed, *prep, out)
 	}
-	if !strings.Contains(errOut, "Interrompido: os outros volumes não foram tocados") || strings.Contains(errOut, "OUTRO") && strings.Contains(errOut, "Digite o nome do volume (OUTRO)") {
+	if !strings.Contains(errOut, "Interrompido: os volumes seguintes não foram tocados") || strings.Contains(errOut, "OUTRO") && strings.Contains(errOut, "Digite o nome do volume (OUTRO)") {
 		t.Errorf("errOut = %s", errOut)
 	}
 }

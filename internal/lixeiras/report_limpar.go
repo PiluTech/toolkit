@@ -114,19 +114,27 @@ func ResultText(r *Result, l diagfmt.Lang) string {
 	}
 	if r.Aborted != "" {
 		head := T("a identidade do volume falhou no meio; o resto não foi tocado", "the volume identity failed midway; the rest was not touched", "la identidad del volumen falló a mitad; el resto no se tocó")
+		if r.Untouched {
+			head = T("não deu para confirmar o volume; nada foi apagado", "could not confirm the volume; nothing was deleted", "no se pudo confirmar el volumen; no se borró nada")
+		}
 		if r.Gone {
 			head = T("o disco saiu; nada foi apagado", "the disk is gone; nothing was deleted", "el disco salió; no se borró nada")
 		}
 		if r.QueryFailed {
 			head = T("não consegui conferir o disco; o resto não foi tocado", "could not check the disk; the rest was not touched", "no pude comprobar el disco; el resto no se tocó")
+			if r.Untouched {
+				head = T("não consegui conferir o disco; nada foi apagado", "could not check the disk; nothing was deleted", "no pude comprobar el disco; no se borró nada")
+			}
 		}
 		fmt.Fprintf(&b, "  ! %s: %s\n", head, textsafe.Line(r.Aborted))
 	}
 	switch {
-	case r.Interrupted && r.BySystem:
-		fmt.Fprintf(&b, "  ! %s\n", T("interrompido pelo sistema: o que consta acima é o parcial", "interrupted by the system: what is listed above is the partial result", "interrumpido por el sistema: lo anterior es el resultado parcial"))
+	case r.Interrupted && r.Complete():
+		fmt.Fprintf(&b, "  ! %s\n", T("a interrupção chegou quando o apagar já tinha terminado: nada ficou", "the interruption came after the deletion had finished: nothing was left", "la interrupción llegó cuando el borrado ya había terminado: no quedó nada"))
 	case r.Interrupted && r.Untouched:
 		fmt.Fprintf(&b, "  ! %s\n", T("interrompido antes de apagar: nada foi apagado", "interrupted before deleting: nothing was deleted", "interrumpido antes de borrar: no se borró nada"))
+	case r.Interrupted && r.BySystem:
+		fmt.Fprintf(&b, "  ! %s\n", T("interrompido pelo sistema: o que consta acima é o parcial", "interrupted by the system: what is listed above is the partial result", "interrumpido por el sistema: lo anterior es el resultado parcial"))
 	case r.Interrupted:
 		fmt.Fprintf(&b, "  ! %s\n", T("interrompido (Ctrl+C): o que consta acima é o parcial", "interrupted (Ctrl+C): what is listed above is the partial result", "interrumpido (Ctrl+C): lo anterior es el resultado parcial"))
 	}

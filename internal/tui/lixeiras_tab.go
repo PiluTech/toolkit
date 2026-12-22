@@ -22,6 +22,8 @@ var (
 	// ErrLixSignal é a causa (context.Cause) do cancelamento do apagar quando ele veio de um sinal do sistema, não da tecla Ctrl+C:
 	// o backend a lê para dizer "interrompido pelo sistema" na faixa e no relatório.
 	ErrLixSignal = errors.New("interrompido por sinal do sistema")
+	// ErrLixSwapped: há algo naquele ponto, mas não é o disco que foi lido (ou não deu para confirmar que é). Não é "o disco saiu".
+	ErrLixSwapped = errors.New("o disco naquele ponto não é o que foi lido")
 	// ErrLixGone: o disco não está mais lá (tirado no meio, desmontado ou trocado): nada foi apagado depois disso.
 	ErrLixGone = errors.New("lixeiras: o disco saiu")
 	// ErrLixQuery: não deu para conferir o disco (a consulta ao sistema falhou). Nada foi apagado.
@@ -89,6 +91,8 @@ type LixResult struct {
 	Title string
 	Lines []string // faixa de resultado (até 4 linhas)
 	Text  string   // relatório inteiro (o que saiu, o que ficou e por quê, o espaço livre medido)
+	// Untouched: nenhum Remove foi chamado. Complete: tudo o que o plano tinha saiu. Vão para a frase da saída por sinal.
+	Untouched, Complete bool
 }
 
 // LixExec é a resposta de Execute: ou o plano mudou desde o que foi mostrado (Changed: mostra de novo, nada foi apagado), ou
@@ -163,6 +167,8 @@ type LixTab struct {
 	signaled       bool   // SIGTERM/SIGHUP chegou durante o apagar: o relatório parcial vai para FinalReport
 	final          string // o relatório parcial guardado para depois que a tela fechar
 	nothing        bool   // depois de um sinal: o Execute voltou sem ter apagado nada
+	keepNotice     bool   // a releitura automática depois desta execução não troca o aviso
+	completed      bool   // depois de um sinal: o apagar tinha terminado por inteiro
 
 	view     bool // texto rolável na tela: o plano (p) ou o relatório do apagar
 	viewHead string
@@ -268,7 +274,9 @@ func (t *LixTab) OnSignal() bool {
 func (t *LixTab) Running() bool { return t.busy == lixRunning }
 
 // SignalDetail diz se o apagar terminou sem nem começar, e em que idioma falar disso.
-func (t *LixTab) SignalDetail() (nothingDeleted bool, lang diagfmt.Lang) { return t.nothing, t.lang }
+func (t *LixTab) SignalDetail() (nothingDeleted, completed bool, lang diagfmt.Lang) {
+	return t.nothing, t.completed, t.lang
+}
 
 // FinalReport implementa SignalHandler.
 func (t *LixTab) FinalReport() string { return t.final }
@@ -320,6 +328,8 @@ func (t *LixTab) Update(msg tea.Msg) (Tab, tea.Cmd) {
 
 func (t *LixTab) onLoaded(m lixLoadedMsg) {
 	t.loaded = true
+	keep := t.keepNotice
+	t.keepNotice = false
 	if m.err != nil {
 		if errors.Is(m.err, context.Canceled) && t.ctx.Err() == nil {
 			t.loadErr = nil
@@ -372,6 +382,13 @@ func (t *LixTab) onLoaded(m lixLoadedMsg) {
 				return
 			}
 			t.screen, t.view, t.asking, t.scroll = lixDisks, false, false, 0
+			if keep {
+				return
+			}
+			if ok && !unchecked { // continua ligado, só recusado agora: não "saiu"
+				t.setNotice(t.tr("Este disco agora está recusado: ", "This disk is now refused: ", "Este disco ahora está rechazado: ")+v.Refusal, true)
+				return
+			}
 			t.setNotice(t.tr("O disco saiu da lista (foi tirado ou desmontado): nada foi apagado depois disso.", "The disk left the list (removed or unmounted): nothing was deleted after that.", "El disco salió de la lista (lo quitaron o lo desmontaron): no se borró nada después de eso."), true)
 			if unchecked {
 				t.setNotice(t.tr("Não consegui conferir o disco agora: nada foi apagado depois disso. Tente de novo (c).", "Could not check the disk right now: nothing was deleted after that. Try again (c).", "No pude comprobar el disco ahora: no se borró nada después de eso. Inténtelo de nuevo (c)."), true)
@@ -419,6 +436,7 @@ func (t *LixTab) onDone(m lixDoneMsg) {
 	if t.signaled { // o que sai no terminal depois que a tela fechar; só há relatório quando o apagar rodou
 		if m.exec.Result != nil {
 			t.final = textsafe.Multiline(m.exec.Result.Text)
+			t.nothing, t.completed = m.exec.Result.Untouched, m.exec.Result.Complete
 		} else {
 			t.nothing = true // com erro ou plano mudado o Execute volta antes de apagar
 		}
@@ -426,6 +444,7 @@ func (t *LixTab) onDone(m lixDoneMsg) {
 	switch {
 	case errors.Is(m.err, ErrLixInterrupted):
 		t.view = false
+		t.keepNotice = true
 		msg := t.tr("Interrompido antes de apagar: nada foi apagado", "Interrupted before deleting: nothing was deleted", "Interrumpido antes de borrar: no se borró nada")
 		t.setNotice(msg+".", false)
 		t.res = &Result{Kind: ResultInfo, Title: msg}
@@ -435,9 +454,15 @@ func (t *LixTab) onDone(m lixDoneMsg) {
 		title := t.tr("Não consegui conferir o disco agora", "Could not check the disk right now", "No pude comprobar el disco ahora")
 		t.setNotice(title+". "+again, true)
 		t.res = &Result{Kind: ResultError, Title: title, Lines: []string{again, textsafe.Line(m.err.Error())}}
+	case errors.Is(m.err, ErrLixSwapped):
+		t.view, t.keepNotice = false, true
+		title := t.tr("O disco naquele ponto não é o que foi lido", "The disk at that mount point is not the one that was read", "El disco en ese punto no es el que se leyó")
+		again := t.tr("Nada foi apagado. Leia os discos de novo (c).", "Nothing was deleted. Read the disks again (c).", "No se borró nada. Lea los discos de nuevo (c).")
+		t.setNotice(title+". "+again, true)
+		t.res = &Result{Kind: ResultError, Title: title, Lines: []string{again, textsafe.Line(m.err.Error())}}
 	case m.err != nil && errors.Is(m.err, ErrLixGone):
 		t.view = false
-		t.setNotice(t.tr("O disco saiu: nada foi apagado depois disso.", "The disk is gone: nothing was deleted after that.", "El disco salió: no se borró nada después de eso."), true)
+		t.setNotice(t.tr("O disco saiu: nada foi apagado.", "The disk is gone: nothing was deleted.", "El disco salió: no se borró nada."), true)
 		t.res = &Result{Kind: ResultError, Title: t.tr("O disco não está mais lá", "The disk is not there anymore", "El disco ya no está"), Lines: []string{m.err.Error(), t.tr("Confira o que ficou lendo os discos de novo (c).", "Check what is left by reading the disks again (c).", "Compruebe lo que quedó leyendo los discos de nuevo (c).")}}
 	case m.err != nil:
 		t.view = false
@@ -490,7 +515,7 @@ func (t *LixTab) key(msg tea.KeyPressMsg) tea.Cmd {
 			t.cancel()
 			t.cancel = nil
 		}
-		t.busy = lixIdle
+		t.busy, t.keepNotice = lixIdle, false
 		t.loaded = true
 		t.setNotice(t.tr("Leitura cancelada: nada foi alterado. Tecle c para ler de novo.", "Reading cancelled: nothing was changed. Press c to read again.", "Lectura cancelada: no se cambió nada. Pulse c para leer de nuevo."), false)
 		return nil

@@ -119,13 +119,15 @@ func (m *Model) FinalReport() string {
 }
 
 // signalDetail pergunta às seções o que dizer na saída por sinal (interface opcional: idioma e "nada foi apagado").
-func (m *Model) signalDetail() (nothingDeleted bool, lang diagfmt.Lang) {
+func (m *Model) signalDetail() (nothingDeleted, completed bool, lang diagfmt.Lang) {
 	for _, t := range m.tabs {
-		if h, ok := t.(interface{ SignalDetail() (bool, diagfmt.Lang) }); ok {
+		if h, ok := t.(interface {
+			SignalDetail() (bool, bool, diagfmt.Lang)
+		}); ok {
 			return h.SignalDetail()
 		}
 	}
-	return false, diagfmt.PT
+	return false, false, diagfmt.PT
 }
 
 func (m *Model) signalRunning() bool {

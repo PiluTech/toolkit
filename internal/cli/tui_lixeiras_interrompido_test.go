@@ -62,3 +62,14 @@ func TestLixBackendResultadoDiscoQueSaiuEInterrompidoAntes(t *testing.T) {
 		t.Errorf("interrompido: %+v", r)
 	}
 }
+
+func TestLixBackendDiscoTrocadoNaoEDiscoQueSaiu(t *testing.T) {
+	deps, _, _ := lixTUIDeps(t, "")
+	be := &lixBackend{deps: deps, lang: deps.diagLang()}
+	if err := be.openErr(fmt.Errorf("x: %w", lixeiras.ErrIdentity)); !errors.Is(err, tui.ErrLixSwapped) || errors.Is(err, tui.ErrLixGone) {
+		t.Errorf("trocado: %v", err)
+	}
+	if err := be.openErr(fmt.Errorf("x: %w", lixeiras.ErrGone)); !errors.Is(err, tui.ErrLixGone) || errors.Is(err, tui.ErrLixSwapped) {
+		t.Errorf("saiu: %v", err)
+	}
+}

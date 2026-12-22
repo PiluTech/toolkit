@@ -45,6 +45,7 @@ func TestLixBackendMotivoDaInterrupcaoTeclaXSinal(t *testing.T) {
 	} {
 		deps, fp, _ := lixTUIDeps(t, c.lang)
 		fp.result.Interrupted = true
+		fp.result.Items = append(fp.result.Items, lixeiras.ItemResult{Name: "outra", Status: lixeiras.StatusInterrupted, Reason: lixeiras.LeftInterrupted})
 		be := &lixBackend{deps: deps, lang: deps.diagLang()}
 		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
 		ctx, cancel := context.WithCancelCause(context.Background())

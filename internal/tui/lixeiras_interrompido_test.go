@@ -83,7 +83,7 @@ func TestRunSinalNaPreparacaoNaoCitaRelatorio(t *testing.T) {
 		waitExec(t, be)
 		m.Update(signalMsg{sig: syscall.SIGINT})
 		m.Update(<-msgs)
-		nothing, _ := tab.SignalDetail()
+		nothing, _, _ := tab.SignalDetail()
 		if m.FinalReport() != "" || !nothing {
 			t.Errorf("%v: relatório=%q nothing=%v", err, m.FinalReport(), nothing)
 		}
@@ -113,5 +113,54 @@ func TestSignalErrorNosTresIdiomas(t *testing.T) {
 				t.Errorf("%v: %q", c.lang, s)
 			}
 		}
+	}
+}
+
+// A releitura que vem depois de "Interrompido antes de apagar" não troca o aviso, mesmo sem o disco na lista.
+func TestLixInterrompidoAntesSeguidoDeReleituraVaziaMantemOAviso(t *testing.T) {
+	be := &fakeLix{info: lixSample(), plan: lixPlanSample()}
+	be.execFn = func(context.Context, string) (LixExec, error) {
+		be.mu.Lock()
+		be.info = LixInfo{OS: "darwin"}
+		be.mu.Unlock()
+		return LixExec{}, ErrLixInterrupted
+	}
+	tab := lixConfirm(t, be, diagfmt.PT)
+	lkeys(tab, "enter")
+	if s := tab.Status(); !strings.Contains(s, "Interrompido antes de apagar") || strings.Contains(s, "saiu") {
+		t.Errorf("status %q", s)
+	}
+}
+
+func TestLixDiscoTrocadoNosTresIdiomas(t *testing.T) {
+	for lang, want := range map[diagfmt.Lang]string{diagfmt.PT: "não é o que foi lido", diagfmt.EN: "not the one that was read", diagfmt.ES: "no es el que se leyó"} {
+		be := &fakeLix{info: lixSample(), plan: lixPlanSample()}
+		be.execFn = func(context.Context, string) (LixExec, error) { return LixExec{}, fmt.Errorf("%w: x", ErrLixSwapped) }
+		tab := lixConfirm(t, be, lang)
+		_, cmd := tab.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		_, _ = tab.Update(<-startAsync(cmd))
+		r := tab.Result()
+		if r == nil || !strings.Contains(tab.notice, want) {
+			t.Fatalf("%v: aviso %q faixa %+v", lang, tab.notice, r)
+		}
+		all := tab.notice + r.Title + strings.Join(r.Lines, " ")
+		for _, gone := range []string{"saiu", "não está mais lá", "is gone", "not there anymore", "salió", "ya no está"} {
+			if strings.Contains(all, gone) {
+				t.Errorf("%v: diz que sumiu: %q", lang, all)
+			}
+		}
+	}
+}
+
+// Disco presente e só recusado não é "saiu da lista (tirado ou desmontado)".
+func TestLixReleituraComDiscoRecusadoNaoDizQueSaiu(t *testing.T) {
+	be := &fakeLix{info: lixSample(), plan: lixPlanSample()}
+	tab := openSSD(t, be, diagfmt.PT)
+	info := lixSample()
+	info.Volumes[0].Eligible, info.Volumes[0].Refusal = false, "é uma imagem de disco"
+	be.info = info
+	lkeys(tab, "c")
+	if s := tab.Status(); !strings.Contains(s, "é uma imagem de disco") || strings.Contains(s, "saiu da lista") {
+		t.Errorf("status %q", s)
 	}
 }
