@@ -440,12 +440,16 @@ perder**, em exFAT ou FAT32 (NTFS no macOS é só leitura). Troque `NOME` pelo n
 
 3. Abra o app com `~/toolkit-teste/toolkit` e tecle `6` ("Limpar as lixeiras de SSD e pendrive"). Se o macOS pedir acesso ao volume removível,
    permita (depois: Ajustes do Sistema › Privacidade e Segurança).
-4. Confira que o pendrive aparece e que o disco do Mac aparece como recusado. Vá até o pendrive com `↑↓` e tecle `Enter`.
-5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`.Spotlight-V100`, `.fseventsd`), se aparecerem,
-   desmarcados. `p` mostra o plano sem apagar nada.
-6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer.
+4. Confira que o pendrive aparece na lista. O disco do Mac não aparece; uma imagem montada (a de um simulador, por exemplo) aparece recusada.
+   Vá até o pendrive com `↑↓` e tecle `Enter`.
+5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
+   aparecerem, desmarcados. Se o pendrive já foi usado num Mac, `.Trashes` pode aparecer **marcada**: ela guarda o que você já jogou na lixeira
+   desse pendrive e será apagada junto. `p` mostra o plano sem apagar nada; tecle `Esc` para voltar à lista.
+6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer. Se a tela disser
+   que o disco saiu com o pendrive ainda ligado, nada foi apagado: tecle `c`, abra o pendrive de novo, repita e anote o que aconteceu.
 7. Leia o resultado (o que saiu, o que ficou, o espaço livre), tecle `Esc` e depois `q` para sair.
 8. Confira de novo: `ls -A /Volumes/NOME` sem `$RECYCLE.BIN` nem `.Trash-1000`, e `cat /Volumes/NOME/leia-me.txt` ainda diz `nao apagar`.
+   Arquivos `._*` podem continuar ali: são do macOS e não são falha.
 
 ## A VERIFICAR em máquina real (aba)
 
