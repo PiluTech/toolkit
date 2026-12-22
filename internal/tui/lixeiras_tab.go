@@ -150,6 +150,8 @@ type LixTab struct {
 	seq          int
 	cancel       context.CancelFunc
 	interrupting bool
+	signaled     bool   // SIGTERM/SIGHUP chegou durante o apagar: o relatório parcial vai para FinalReport
+	final        string // o relatório parcial guardado para depois que a tela fechar
 
 	view     bool // texto rolável na tela: o plano (p) ou o relatório do apagar
 	viewHead string
@@ -233,6 +235,25 @@ func (t *LixTab) Interrupt() bool {
 	return true
 }
 
+// OnSignal implementa SignalHandler: SIGTERM/SIGHUP durante o apagar valem como o 1º Ctrl+C (para entre os itens) e a raiz espera o
+// Execute terminar para imprimir o parcial depois de fechar a tela.
+func (t *LixTab) OnSignal() bool {
+	if t.busy != lixRunning {
+		return false
+	}
+	t.signaled, t.interrupting = true, true
+	if t.cancel != nil {
+		t.cancel()
+	}
+	return true
+}
+
+// Running implementa SignalHandler.
+func (t *LixTab) Running() bool { return t.busy == lixRunning }
+
+// FinalReport implementa SignalHandler.
+func (t *LixTab) FinalReport() string { return t.final }
+
 func (t *LixTab) usable() bool { return t.loaded && t.loadErr == nil }
 
 func (t *LixTab) volume(id string) (LixVolume, bool) {
@@ -263,6 +284,9 @@ func (t *LixTab) Update(msg tea.Msg) (Tab, tea.Cmd) {
 		t.onLoaded(msg)
 	case lixDoneMsg:
 		t.onDone(msg)
+		if t.signaled {
+			return t, nil // a raiz vai sair: nada de reler os discos
+		}
 		return t, t.loadCmd()
 	case tickMsg:
 		t.frame++
@@ -365,6 +389,14 @@ func (t *LixTab) onDone(m lixDoneMsg) {
 		t.cancel = nil
 	}
 	t.asking, t.conf, t.typed, t.scroll = false, nil, "", 0
+	if t.signaled { // o que sai no terminal depois que a tela fechar
+		switch {
+		case m.exec.Result != nil:
+			t.final = textsafe.Multiline(m.exec.Result.Text)
+		case m.err != nil:
+			t.final = t.tr("erro: ", "error: ", "error: ") + textsafe.Line(m.err.Error()) + "\n"
+		}
+	}
 	switch {
 	case m.err != nil && errors.Is(m.err, ErrLixGone):
 		t.view = false

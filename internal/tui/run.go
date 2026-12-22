@@ -3,6 +3,12 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -14,6 +20,25 @@ type ContextSetter interface{ SetContext(ctx context.Context) }
 // ErrUpdateRequested é o que o Run devolve quando o usuário escolheu Atualizar no modal de versão nova: quem
 // chama fecha a TUI e roda `toolkit update`.
 var ErrUpdateRequested = errors.New("atualização pedida")
+
+// SignalError é o que o Run devolve quando um sinal (SIGTERM, SIGHUP) encerrou a TUI com o apagar das lixeiras em andamento: o
+// apagar parou entre os itens, o Run esperou o Execute terminar (até signalWait) e o relatório parcial está em Report, para quem
+// chama imprimir depois que a tela fechou. TimedOut: o Execute não terminou no prazo e a TUI saiu sem relatório.
+type SignalError struct {
+	Signal   os.Signal
+	Report   string
+	TimedOut bool
+}
+
+func (e *SignalError) Error() string {
+	if e.TimedOut {
+		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar não terminou em %v e não há relatório; leia os discos de novo para ver o que ficou", e.Signal, signalWait)
+	}
+	return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou", e.Signal)
+}
+
+// signalWait é o prazo que o Run espera o apagar terminar depois de um sinal (variável só para os testes).
+var signalWait = 10 * time.Second
 
 // Run abre a TUI e devolve quando o usuário sai. Quem chama decide ANTES se há terminal (sem terminal,
 // --no-tui ou TERM=dumb, a TUI não abre: ver internal/cli).
@@ -49,7 +74,8 @@ func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []
 			cs.SetContext(ctx)
 		}
 	}
-	popts = append(popts, tea.WithContext(ctx))
+	// Os sinais são NOSSOS: o tratador do Bubble Tea trata SIGTERM como Quit e o Run voltaria sem esperar o apagar (e sem relatório).
+	popts = append(popts, tea.WithContext(ctx), tea.WithoutSignalHandler())
 	m := build()
 	m.SetExec(ctx, o.Planner, o.Runner)
 	p := tea.NewProgram(m, popts...)
@@ -62,8 +88,35 @@ func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []
 			}
 		}()
 	}
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	var got atomic.Value // o primeiro sinal recebido
+	var timedOut atomic.Bool
+	go func() {
+		select {
+		case s := <-sigs:
+			got.Store(&s)
+			p.Send(signalMsg{sig: s}) // sem apagar em curso a raiz sai como sempre; com ele, para entre os itens e espera
+		case <-ctx.Done():
+			return
+		}
+		select {
+		case <-time.After(signalWait):
+			timedOut.Store(true)
+			p.Send(tea.QuitMsg{})
+		case <-ctx.Done():
+		}
+	}()
 	_, err := p.Run()
 	cancel() // antes de voltar: as chamadas em andamento acordam e terminam
+	if m.SignalBusy() {
+		se := &SignalError{Report: m.FinalReport(), TimedOut: timedOut.Load()}
+		if s, ok := got.Load().(*os.Signal); ok {
+			se.Signal = *s
+		}
+		return se
+	}
 	if err == nil && m.UpdateRequested() {
 		return ErrUpdateRequested
 	}

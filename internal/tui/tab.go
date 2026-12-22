@@ -43,6 +43,16 @@ type Reloader interface{ Reload() tea.Cmd }
 // com Interrupt devolvendo false, é da raiz e encerra na hora.
 type Interrupter interface{ Interrupt() bool }
 
+// SignalHandler é implementada pela seção com algo longo em andamento (o apagar das lixeiras) e recebe SIGTERM/SIGHUP (e SIGINT
+// que chega como sinal, sem tecla): OnSignal pede para parar entre os itens e devolve true se havia o que parar (a raiz então NÃO
+// sai, espera o fim: Running volta a false e FinalReport traz o relatório parcial, impresso depois que a tela fechar). Sem nada em
+// andamento OnSignal devolve false e o sinal sai como sempre.
+type SignalHandler interface {
+	OnSignal() bool
+	Running() bool
+	FinalReport() string
+}
+
 // Detailer é implementada pelas seções que têm painel de detalhe (docs/tui.md, fase 7). A partir de DetailMinWidth
 // colunas a raiz pergunta a Detail(w, h) o texto do item sob o cursor (w = DetailWidth) e o desenha à direita da lista,
 // que recebe o resto da largura. O painel é SÓ LEITURA (nunca repete ação) e usa só o que a seção já tem em memória.

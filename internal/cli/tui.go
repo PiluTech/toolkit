@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -181,6 +182,16 @@ func openTUI(cmd *cobra.Command, deps Deps, rd RecipeDeps, notifier *updateNotif
 	if errors.Is(err, tui.ErrUpdateRequested) {
 		// o usuário escolheu Atualizar: a TUI já fechou; roda o mesmo `toolkit update` do terminal
 		return runUpdate(ctx, cmd.OutOrStdout(), deps, updateFlags{})
+	}
+	return ReportSignalExit(cmd.OutOrStdout(), err)
+}
+
+// ReportSignalExit trata o fim da TUI por sinal com o apagar das lixeiras em andamento: depois que a tela fechou, o relatório parcial
+// vai para w (SIGHUP não: o terminal se foi) e o erro volta, o que dá código de saída diferente de 0. Qualquer outro erro passa direto.
+func ReportSignalExit(w io.Writer, err error) error {
+	var se *tui.SignalError
+	if errors.As(err, &se) && se.Report != "" && se.Signal != syscall.SIGHUP {
+		fmt.Fprint(w, se.Report)
 	}
 	return err
 }

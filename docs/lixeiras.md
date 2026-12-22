@@ -299,7 +299,13 @@ Depois do nome, o backend reabre o volume (portões e identidade refeitos), comp
 fica aberto enquanto a pessoa digita.
 
 **Ctrl+C:** durante o apagar o primeiro cancela o contexto (checado a cada item; o item atual termina e o relatório mostra o que ficou); o segundo
-sai na hora. SIGTERM/SIGHUP valem como o primeiro (`lixSignals`).
+sai na hora. **SIGTERM/SIGHUP na TUI** valem como o primeiro: o `tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM
+como `Quit` e voltaria sem esperar o apagar) e cuida deles (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal cancela **entre os
+itens**, o `Run` **espera o Execute terminar (até 10 s)**, fecha a tela, imprime o **relatório parcial** no terminal e sai com **código ≠ 0**
+(`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai sem relatório (`TimedOut`). SIGHUP (o terminal se foi): cancela
+entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento (outras abas, ou a leitura dos discos) o sinal sai como sempre. Um segundo
+SIGTERM/SIGHUP durante a espera encerra o processo na hora (código 130, `lixSignals`). SIGINT que chega como sinal (não como tecla) é cancelado pelo
+`main` antes de chegar à TUI. Provado num pty de verdade (`tui_sigterm_darwin_test.go`: imagem virtual, SIGTERM no meio, relatório parcial, código ≠ 0).
 
 **Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
 "o disco não está mais lá", nada foi apagado; DURANTE o apagar, o relatório parcial (o que saiu e o que ficou) continua na tela e a lista relida só aparece ao fechá-lo), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›

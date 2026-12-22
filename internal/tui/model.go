@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"os"
 	"strings"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -52,6 +54,7 @@ type Model struct {
 	modal    modal
 	w, h     int
 	quit     bool
+	sigBusy  bool // um sinal chegou com o apagar em andamento: sai quando ele terminar
 
 	// revisão e execução
 	mode     appMode
@@ -93,6 +96,34 @@ type UpdateInfo struct{ Tag, Notes, URL string }
 
 // UpdateInfoMsg entrega uma versão nova achada depois da abertura (o Run a envia a partir de Options.Updates).
 type UpdateInfoMsg UpdateInfo
+
+// signalMsg é o SIGTERM/SIGHUP/SIGINT que o runBuilt recebeu (ele desliga o tratador de sinais do Bubble Tea, que sairia na hora e
+// perderia o relatório do apagar).
+type signalMsg struct{ sig os.Signal }
+
+// SignalBusy diz se um sinal chegou com algo longo em andamento (o apagar): a raiz esperou o fim em vez de sair na hora.
+func (m *Model) SignalBusy() bool { return m.sigBusy }
+
+// FinalReport é o relatório parcial que a seção guardou para ser impresso depois que a tela fechar ("" = nada).
+func (m *Model) FinalReport() string {
+	for _, t := range m.tabs {
+		if h, ok := t.(SignalHandler); ok {
+			if r := h.FinalReport(); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
+}
+
+func (m *Model) signalRunning() bool {
+	for _, t := range m.tabs {
+		if h, ok := t.(SignalHandler); ok && h.Running() {
+			return true
+		}
+	}
+	return false
+}
 
 // UpdateRequested diz se o usuário escolheu Atualizar no modal de versão nova.
 func (m *Model) UpdateRequested() bool { return m.wantUpdate }
@@ -198,6 +229,22 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Batch(cmds...)
+	case signalMsg:
+		busy := false
+		for _, t := range m.tabs {
+			if h, ok := t.(SignalHandler); ok && h.OnSignal() {
+				busy = true
+			}
+		}
+		if busy {
+			m.sigBusy = true
+			return m, nil // para entre os itens; a raiz sai quando o Execute terminar
+		}
+		if msg.sig == syscall.SIGINT {
+			return m, func() tea.Msg { return tea.InterruptMsg{} }
+		}
+		m.quit = true
+		return m, tea.Quit
 	case tickWantMsg:
 		if m.ticking {
 			return m, nil
@@ -272,6 +319,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		tab, cmd := t.Update(msg)
 		m.tabs[i] = tab
 		cmds = append(cmds, cmd)
+	}
+	if m.sigBusy && !m.quit && !m.signalRunning() {
+		m.quit = true // o apagar terminou depois do sinal: o relatório parcial está guardado, a tela pode fechar
+		cmds = append(cmds, tea.Quit)
 	}
 	return m, tea.Batch(cmds...)
 }
