@@ -34,7 +34,7 @@ func Collect(ctx context.Context, goos string, d Deps, onlyMount string, lim Lim
 	vols, skipped := ListVolumes(ctx, goos, d)
 	// `diskutil list external` já respondeu, válido, sem NENHUM disco com o disco ligado: antes de afirmar isso, UMA nova
 	// consulta. A releitura de identidade (reconfirm) tem a dela e não passa por aqui.
-	if goos == "darwin" && len(vols) == 0 && len(skipped) == 0 && ctx.Err() == nil {
+	if goos == "darwin" && len(vols) == 0 && len(skipped) == 0 {
 		select {
 		case <-ctx.Done():
 			skipped = []string{"tempo esgotado ou cancelado"}

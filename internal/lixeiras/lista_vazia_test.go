@@ -43,3 +43,27 @@ func TestCollectListaVaziaCanceladaNaPausa(t *testing.T) {
 		t.Errorf("volumes=%d skipped=%v consultas=%d", len(rep.Volumes), rep.Skipped, count(f, macListExt))
 	}
 }
+
+type cancelNaHora struct {
+	exec.Runner
+	cancel context.CancelFunc
+}
+
+func (c cancelNaHora) Run(ctx context.Context, cmd exec.Cmd) (exec.Result, error) {
+	res, err := c.Runner.Run(ctx, cmd)
+	if cmd.String() == macListExt {
+		c.cancel()
+	}
+	return res, err
+}
+
+// Cancelado junto com a resposta vazia: também não se afirma "nenhum disco".
+func TestCollectListaVaziaCanceladaNaResposta(t *testing.T) {
+	f := seqRunner(t, macInfo(nil), listEmpty(), listPresent())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rep := Collect(ctx, "darwin", Deps{Runner: cancelNaHora{f, cancel}}, "", Limits{})
+	if !strings.Contains(strings.Join(rep.Skipped, " "), "cancelado") || count(f, macListExt) != 1 {
+		t.Errorf("skipped=%v consultas=%d", rep.Skipped, count(f, macListExt))
+	}
+}
