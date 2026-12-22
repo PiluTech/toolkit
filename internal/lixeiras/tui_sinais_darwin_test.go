@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,11 +24,12 @@ import (
 	"github.com/PiluTech/toolkit/internal/tui"
 )
 
-// SIGTERM no meio do apagar, com a aba da TUI num pty de verdade (o Bubble Tea trata SIGTERM como Quit e o Run voltava sem esperar
-// o apagar, saindo com 0 e sem relatório). O sinal cancela entre os itens, o Run espera o Execute terminar, imprime o relatório
-// parcial DEPOIS de fechar a tela e o processo sai com código diferente de 0. Imagem de disco criada, anexada e desanexada pelo
-// próprio teste; ligado por TOOLKIT_REAL_VOLUME_TEST=1, fora do sandbox e pelo build-slot (docs/lixeiras.md).
-func TestTUISigtermDuranteOApagarNumPty(t *testing.T) {
+// Sinais no meio do apagar, com a aba da TUI num pty de verdade: INT (kill -INT, sinal e não tecla), TERM+TERM e INT+TERM. O Bubble
+// Tea trata SIGTERM como Quit e o main cancela o ctx em SIGINT: o Run voltava sem esperar o apagar, sem relatório. Agora o 1º sinal
+// cancela entre os itens, o Run espera o Execute terminar (até 10 s), RESTAURA a tela, imprime o relatório parcial e o processo sai
+// com código diferente de 0; o 2º sinal é engolido (nunca os.Exit com a tela aberta). Imagem de disco criada, anexada e desanexada pelo
+// próprio teste (uma por caso); ligado por TOOLKIT_REAL_VOLUME_TEST=1, fora do sandbox e pelo build-slot (docs/lixeiras.md).
+func TestTUISinaisDuranteOApagarNumPty(t *testing.T) {
 	if os.Getenv("TOOLKIT_SIGTERM_HELPER") == "1" {
 		helperTUISigterm()
 		return
@@ -35,6 +37,19 @@ func TestTUISigtermDuranteOApagarNumPty(t *testing.T) {
 	if os.Getenv("TOOLKIT_REAL_VOLUME_TEST") != "1" {
 		t.Skip("defina TOOLKIT_REAL_VOLUME_TEST=1 (ver docs/lixeiras.md)")
 	}
+	for _, c := range []struct {
+		name string
+		sigs []syscall.Signal
+	}{
+		{"INT", []syscall.Signal{syscall.SIGINT}},
+		{"TERM+TERM", []syscall.Signal{syscall.SIGTERM, syscall.SIGTERM}},
+		{"INT+TERM", []syscall.Signal{syscall.SIGINT, syscall.SIGTERM}},
+	} {
+		t.Run(c.name, func(t *testing.T) { runSinaisNumPty(t, c.sigs) })
+	}
+}
+
+func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +102,7 @@ func TestTUISigtermDuranteOApagarNumPty(t *testing.T) {
 
 	marker := filepath.Join(dir, "marker")
 	cmd := exec.CommandContext(context.Background(), "/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c",
-		"stty cols 120 rows 40; exec "+shellQuote(os.Args[0])+" -test.run='^TestTUISigtermDuranteOApagarNumPty$'")
+		"stty cols 120 rows 40; exec "+shellQuote(os.Args[0])+" -test.run='^TestTUISinaisDuranteOApagarNumPty$'")
 	cmd.Env = append(os.Environ(), "TOOLKIT_SIGTERM_HELPER=1", "TK_MOUNT="+mount, "TK_MARKER="+marker, "TOOLKIT_LANG=pt", "TERM=xterm-256color", "NO_COLOR=1")
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -129,21 +144,39 @@ func TestTUISigtermDuranteOApagarNumPty(t *testing.T) {
 	if pid == 0 {
 		t.Fatalf("o apagar não começou:\n%s", out.String())
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		t.Fatal(err)
+	for i, sg := range sigs {
+		if err := syscall.Kill(pid, sg); err != nil {
+			t.Fatal(err)
+		}
+		if i < len(sigs)-1 {
+			time.Sleep(300 * time.Millisecond) // o 2º cai durante a espera do Execute (cada Remove demora 900 ms)
+		}
 	}
 	select {
 	case err := <-done:
 		var ee *exec.ExitError
-		if err == nil || !errors.As(err, &ee) || ee.ExitCode() == 0 {
+		switch {
+		case err == nil || !errors.As(err, &ee) || ee.ExitCode() == 0:
 			t.Errorf("o processo tem de sair com código diferente de 0: %v\n%s", err, out.String())
+		case ee.ExitCode() == 130:
+			t.Errorf("o 2º sinal encerrou o processo na hora (130) em vez de esperar o Execute\n%s", out.String())
+		case ee.ExitCode() != 3:
+			t.Errorf("código %d, quer 3 (a saída do helper para SignalError)\n%s", ee.ExitCode(), out.String())
 		}
 	case <-time.After(40 * time.Second):
-		t.Fatalf("o processo não saiu depois do SIGTERM:\n%s", out.String())
+		t.Fatalf("o processo não saiu depois dos sinais:\n%s", out.String())
 	}
 	text := out.String()
-	if !strings.Contains(text, "interrompido") || !strings.Contains(text, "encerrado por") {
-		t.Errorf("faltou o relatório parcial depois de fechar a tela:\n%s", text)
+	if !strings.Contains(text, "interrompido pelo sistema") || !strings.Contains(text, "encerrado por") || !strings.Contains(text, "relatório parcial mostra o que saiu") {
+		t.Errorf("faltou o relatório parcial (motivo \"pelo sistema\") depois de fechar a tela:\n%s", text)
+	}
+	// terminal restaurado: saiu do alt-screen (e do modo raw: o relatório quebra linha normalmente) ANTES do relatório
+	leave, at := strings.LastIndex(text, "\x1b[?1049l"), strings.LastIndex(text, "interrompido pelo sistema")
+	if leave < 0 || at < leave {
+		t.Errorf("a tela não foi restaurada antes do relatório (saiu do alt-screen em %d, relatório em %d):\n%s", leave, at, text)
+	}
+	if strings.Contains(text[max(leave, 0):], "(Ctrl+C)") {
+		t.Errorf("o relatório de sinal não diz Ctrl+C:\n%s", text)
 	}
 	left := 0
 	for _, top := range tops {
@@ -164,12 +197,14 @@ func helperTUISigterm() {
 	deps := cli.Deps{GOOS: "darwin", Lixeiras: cli.LixDeps{
 		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
 	}}
-	ctx := context.Background()
+	// como o main: o ctx é cancelado pelo SIGINT (o caso que o Run precisa tratar como o SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	th := tui.Theme{Mono: true, NoMotion: true}
 	tab := cli.NewLixeirasTab(ctx, deps, th)
 	err := tui.RunAreas(ctx, tui.Options{Version: "v0", Mono: true, NoMotion: true},
 		tui.AreaDef{Key: "maquina", Title: "Máquina", Short: "Máq", Tabs: []tui.Tab{tab}})
 	err = cli.ReportSignalExit(os.Stdout, err)
+	stop()
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stdout, err)
 		os.Exit(3)

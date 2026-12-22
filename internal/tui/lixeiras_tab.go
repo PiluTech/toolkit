@@ -19,6 +19,9 @@ import (
 
 // Erros que o backend devolve para a aba dizer a coisa certa.
 var (
+	// ErrLixSignal é a causa (context.Cause) do cancelamento do apagar quando ele veio de um sinal do sistema, não da tecla Ctrl+C:
+	// o backend a lê para dizer "interrompido pelo sistema" na faixa e no relatório.
+	ErrLixSignal = errors.New("interrompido por sinal do sistema")
 	// ErrLixGone: o disco não está mais lá (tirado no meio, desmontado ou trocado): nada foi apagado depois disso.
 	ErrLixGone = errors.New("lixeiras: o disco saiu")
 	// ErrLixNoPlan: não há plano preparado com esse ID (nada foi apagado).
@@ -72,7 +75,6 @@ type LixPlan struct {
 	Volume  string // nome do disco, para o título
 	Token   string
 	TokenOK bool
-	Warn    string // aviso mostrado na confirmação, antes dos botões (apagar ainda não testado neste sistema)
 }
 
 // LixResult é o que o apagar fez, já resumido.
@@ -147,12 +149,13 @@ type LixTab struct {
 	scroll       int
 	frame        int
 
-	busy         lixBusy
-	seq          int
-	cancel       context.CancelFunc
-	interrupting bool
-	signaled     bool   // SIGTERM/SIGHUP chegou durante o apagar: o relatório parcial vai para FinalReport
-	final        string // o relatório parcial guardado para depois que a tela fechar
+	busy           lixBusy
+	seq            int
+	cancel         context.CancelFunc
+	interrupting   bool
+	cancelBySignal func() // cancela o apagar com a causa ErrLixSignal (nil fora do apagar)
+	signaled       bool   // SIGTERM/SIGHUP chegou durante o apagar: o relatório parcial vai para FinalReport
+	final          string // o relatório parcial guardado para depois que a tela fechar
 
 	view     bool // texto rolável na tela: o plano (p) ou o relatório do apagar
 	viewHead string
@@ -197,7 +200,7 @@ func (t *LixTab) loadCmd() tea.Cmd {
 	if t.cancel != nil {
 		t.cancel()
 	}
-	t.cancel = cancel
+	t.cancel, t.cancelBySignal = cancel, nil
 	seq, be := t.seq, t.be
 	return tea.Batch(func() tea.Msg {
 		info, err := be.Load(lctx)
@@ -243,6 +246,9 @@ func (t *LixTab) OnSignal() bool {
 		return false
 	}
 	t.signaled, t.interrupting = true, true
+	if t.cancelBySignal != nil {
+		t.cancelBySignal()
+	}
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -441,7 +447,6 @@ func (t *LixTab) buildConfirm() *Confirm {
 	c.Title = t.tr("Apagar de vez as pastas marcadas?", "Delete the marked folders for good?", "¿Borrar definitivamente las carpetas marcadas?")
 	c.Summary = fmt.Sprintf(t.tr("%s: %d pasta(s), %d itens, %s. Não há como desfazer.", "%s: %d folder(s), %d items, %s. There is no undo.", "%s: %d carpeta(s), %d elementos, %s. No hay forma de deshacer."),
 		textsafe.Line(p.Volume), p.Entries, p.Items, diagfmt.Bytes(p.Bytes, false, t.lang))
-	c.Warn = textsafe.Line(p.Warn)
 	c.Text = p.Text
 	return c
 }
@@ -659,8 +664,9 @@ func (t *LixTab) scrollKey(k string) {
 // run executa o plano confirmado. O backend refaz tudo (abrir, identidade, leitura, comparação com o plano mostrado).
 func (t *LixTab) run() tea.Cmd {
 	t.asking, t.conf, t.typed, t.busy, t.notice, t.res, t.interrupting = false, nil, "", lixRunning, "", nil, false
-	rctx, cancel := context.WithCancel(t.ctx)
-	t.cancel = cancel
+	rctx, cancel := context.WithCancelCause(t.ctx)
+	t.cancel = func() { cancel(nil) }
+	t.cancelBySignal = func() { cancel(ErrLixSignal) } // a causa é a do PRIMEIRO cancelamento: tecla (nil) ou sinal
 	be, id := t.be, t.plan.ID
 	return tea.Batch(func() tea.Msg {
 		ex, err := be.Execute(rctx, id)

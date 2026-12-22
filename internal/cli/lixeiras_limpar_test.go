@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/PiluTech/toolkit/internal/lixeiras"
+	"github.com/PiluTech/toolkit/internal/tui"
 )
 
 // fakePrep é um volume preparado de mentira: a CLI do apagar só roda de verdade sobre volumes que o teste do pacote cria.
@@ -384,39 +385,46 @@ func TestLixeirasAjudaNosTresIdiomasEVisivel(t *testing.T) {
 	}
 }
 
-// Em Windows e Linux o apagar ainda não foi provado em disco de verdade: o aviso vem ANTES da confirmação (e do plano), em qualquer
-// idioma. No macOS não há aviso. Listar nunca avisa.
-func TestLimparAvisaQueNaoFoiTestadoForaDoMac(t *testing.T) {
-	for _, goos := range []string{"linux", "windows"} {
-		deps, fp, _ := limparSetup(t, "", true, "outro nome\n")
-		deps.GOOS = goos
-		out, errOut, err := runLimparCmd(t, deps)
-		all := out + errOut
-		if err != nil || fp.executed != 0 || !strings.Contains(all, "ainda não testado neste sistema em disco de verdade") {
-			t.Errorf("%s: err=%v executed=%d\n%s", goos, err, fp.executed, all)
+// Nos três sistemas a função aparece NORMAL: o plano e a confirmação saem IGUAIS (sem aviso de "não testado"; a ressalva vive só na
+// documentação), em qualquer idioma.
+func TestLimparPlanoEConfirmacaoIguaisNosTresSistemas(t *testing.T) {
+	for _, lang := range []string{"", "en", "es"} {
+		var ref string
+		for i, goos := range []string{"darwin", "linux", "windows"} {
+			deps, fp, _ := limparSetup(t, lang, true, "outro nome\n")
+			deps.GOOS = goos
+			out, errOut, err := runLimparCmd(t, deps)
+			all := out + errOut
+			if err != nil || fp.executed != 0 {
+				t.Errorf("%s/%s: err=%v executed=%d\n%s", lang, goos, err, fp.executed, all)
+			}
+			low := strings.ToLower(all)
+			for _, w := range []string{"não testado", "not yet tested", "aún no probado", "nunca foi provado"} {
+				if strings.Contains(low, w) {
+					t.Errorf("%s/%s: aviso de não testado na saída:\n%s", lang, goos, all)
+				}
+			}
+			if i == 0 {
+				ref = all
+			} else if all != ref {
+				t.Errorf("%s/%s: plano/confirmação diferem do macOS:\n%s\n---\n%s", lang, goos, ref, all)
+			}
 		}
-	}
-	deps, _, _ := limparSetup(t, "", false, "")
-	out, errOut, err := runLimparCmd(t, deps, "--dry-run")
-	if err != nil || strings.Contains(out+errOut, "ainda não testado") {
-		t.Errorf("darwin não avisa: err=%v\n%s%s", err, out, errOut)
-	}
-	deps, _, _ = limparSetup(t, "en", false, "")
-	deps.GOOS = "linux"
-	out, errOut, _ = runLimparCmd(t, deps, "--dry-run")
-	if !strings.Contains(out+errOut, "not yet tested on this system on a real disk") {
-		t.Errorf("em inglês:\n%s%s", out, errOut)
 	}
 }
 
-func TestLixBackendPlanAvisaQueNaoFoiTestadoForaDoMac(t *testing.T) {
-	for goos, want := range map[string]bool{"darwin": false, "linux": true, "windows": true} {
+func TestLixBackendPlanIgualNosTresSistemas(t *testing.T) {
+	var ref tui.LixPlan
+	for i, goos := range []string{"darwin", "linux", "windows"} {
 		deps, _, _ := lixTUIDeps(t, "")
 		deps.GOOS = goos
 		be := &lixBackend{deps: deps, lang: deps.diagLang()}
 		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
-		if got := strings.Contains(p.Warn, "ainda não testado neste sistema em disco de verdade"); got != want {
-			t.Errorf("%s: aviso=%v (%q), esperado %v", goos, got, p.Warn, want)
+		p.ID = "" // opaco e único por plano
+		if i == 0 {
+			ref = p
+		} else if p != ref {
+			t.Errorf("%s: o plano da TUI difere do macOS:\n%+v\n%+v", goos, ref, p)
 		}
 	}
 }

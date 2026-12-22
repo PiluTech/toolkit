@@ -164,7 +164,7 @@ func (b *lixBackend) plan(p *lixPlanned, cands []lixeiras.Volume) tui.LixPlan {
 	}
 	token, ok := lixeiras.ConfirmToken(p.vol, cands)
 	out := tui.LixPlan{Text: textsafe.Multiline(lixeiras.PlanText(p.vol, p.shown, b.lang)), Entries: len(p.shown), Items: items, Bytes: uint64(max(bytes, 0)),
-		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok, Warn: lixeiras.UntestedNote(b.deps.GOOS, b.lang)}
+		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok}
 	out.ID = b.store(p)
 	return out
 }
@@ -243,9 +243,10 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 	if len(fresh) == 0 {
 		return tui.LixExec{}, errors.New(b.T("nada marcado que dê para apagar", "nothing marked that can be deleted", "nada marcado que se pueda borrar"))
 	}
-	ectx, stop := b.deps.lixSignals(ctx) // SIGTERM/SIGHUP também param entre itens; o segundo sinal encerra na hora
-	defer stop()
-	res := p.Execute(ectx)
+	// Sem tratador de sinais próprio: o tui.Run cuida deles (cancela o ctx da aba, com a causa tui.ErrLixSignal) e engole os seguintes
+	// até o prazo; encerrar daqui com a tela aberta deixaria o terminal em alt-screen/raw.
+	res := p.Execute(ctx)
+	res.BySystem = res.Interrupted && errors.Is(context.Cause(ctx), tui.ErrLixSignal)
 	return tui.LixExec{Result: b.result(res)}, nil
 }
 
@@ -278,7 +279,11 @@ func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 	}
 	if r.Interrupted {
 		out.Kind = tui.ResultPartial
-		out.Lines = append(out.Lines, T("Interrompido (Ctrl+C): o relatório mostra o parcial.", "Interrupted (Ctrl+C): the report shows the partial result.", "Interrumpido (Ctrl+C): el informe muestra el parcial."))
+		if r.BySystem {
+			out.Lines = append(out.Lines, T("Interrompido pelo sistema: o relatório mostra o parcial.", "Interrupted by the system: the report shows the partial result.", "Interrumpido por el sistema: el informe muestra el parcial."))
+		} else {
+			out.Lines = append(out.Lines, T("Interrompido (Ctrl+C): o relatório mostra o parcial.", "Interrupted (Ctrl+C): the report shows the partial result.", "Interrumpido (Ctrl+C): el informe muestra el parcial."))
+		}
 	}
 	if r.Measured {
 		out.Lines = append(out.Lines, fmt.Sprintf(T("Espaço livre medido: %s → %s (no APFS o livre pode subir menos ou depois)", "Measured free space: %s → %s (on APFS it may rise less or later)", "Espacio libre medido: %s → %s (en APFS puede subir menos o después)"),

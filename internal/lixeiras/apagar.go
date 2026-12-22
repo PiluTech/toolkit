@@ -74,12 +74,14 @@ type ItemResult struct {
 
 // Result é o relatório de um volume.
 type Result struct {
-	Volume       Volume       `json:"volume"`
-	Items        []ItemResult `json:"items"`
-	Interrupted  bool         `json:"interrupted,omitempty"`
-	Aborted      string       `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
-	RemovedItems int          `json:"removed_items"`
-	RemovedBytes int64        `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
+	Volume      Volume       `json:"volume"`
+	Items       []ItemResult `json:"items"`
+	Interrupted bool         `json:"interrupted,omitempty"`
+	// BySystem: a interrupção veio de um sinal do sistema (SIGTERM/SIGHUP, ou SIGINT sem tecla na TUI), não do Ctrl+C digitado.
+	BySystem     bool   `json:"by_system,omitempty"`
+	Aborted      string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
+	RemovedItems int    `json:"removed_items"`
+	RemovedBytes int64  `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
 	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
 	// nada se promete sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode não subir no mesmo valor.
 	FreeBefore uint64 `json:"free_before,omitempty"`

@@ -114,9 +114,10 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 
 ## Limites honestos (aparecem como nota no resultado)
 
-- **Apagar só foi provado em disco de verdade no macOS** (imagens virtuais criadas e desanexadas pelo teste). Em **Windows e Linux** a aba e
-  `toolkit lixeiras limpar` (inclusive `--dry-run`) mostram, ANTES do plano e da confirmação, "ainda não testado neste sistema em disco de
-  verdade" (pt/en/es; `lixeiras.UntestedNote`, `LixPlan.Warn` no `Confirm.Warn`). Listar não avisa. A lista A VERIFICAR em VM continua valendo.
+- **Apagar foi testado em disco virtual no macOS (imagens criadas e desanexadas pelo teste) e AINDA NÃO em disco real no Windows e no Linux.**
+  Esta ressalva vive SÓ na documentação (aqui e no README): a função aparece normal nos três sistemas, e o plano, a confirmação digitada e todas as
+  travas são exatamente os mesmos (testado: o plano e a confirmação saem iguais em macOS, Linux e Windows, nos três idiomas). A lista A VERIFICAR em VM
+  continua valendo.
 
 - **NTFS no macOS é só leitura** (sem driver de terceiros): as pastas aparecem, mas não são apagáveis ali. O toolkit não instala driver nem
   contorna. Apague pelo Windows ou pelo Linux.
@@ -303,13 +304,20 @@ Depois do nome, o backend reabre o volume (portões e identidade refeitos), comp
 fica aberto enquanto a pessoa digita.
 
 **Ctrl+C:** durante o apagar o primeiro cancela o contexto (checado a cada item; o item atual termina e o relatório mostra o que ficou); o segundo
-sai na hora. **SIGTERM/SIGHUP na TUI** valem como o primeiro: o `tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM
-como `Quit` e voltaria sem esperar o apagar) e cuida deles (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal cancela **entre os
-itens**, o `Run` **espera o Execute terminar (até 10 s)**, fecha a tela, imprime o **relatório parcial** no terminal e sai com **código ≠ 0**
-(`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai sem relatório (`TimedOut`). SIGHUP (o terminal se foi): cancela
-entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento (outras abas, ou a leitura dos discos) o sinal sai como sempre. Um segundo
-SIGTERM/SIGHUP durante a espera encerra o processo na hora (código 130, `lixSignals`). SIGINT que chega como sinal (não como tecla) é cancelado pelo
-`main` antes de chegar à TUI. Provado num pty de verdade (`tui_sigterm_darwin_test.go`: imagem virtual, SIGTERM no meio, relatório parcial, código ≠ 0).
+sai na hora. **Sinais na TUI (SIGINT, SIGTERM, SIGHUP; SIGINT como sinal, `kill -INT`, e não como tecla)** valem como o primeiro Ctrl+C: o
+`tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM como `Quit`) e NÃO morre com o cancelamento do ctx que o `main` faz em SIGINT
+(`signal.NotifyContext`): esse cancelamento vira um SIGINT tratado como os outros (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal
+cancela **entre os itens**, o `Run` **espera o Execute terminar (até 10 s)**, restaura a tela, imprime o **relatório parcial** no terminal e sai com
+**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`) e a mensagem não fala em
+relatório (só fala quando ele existe). SIGHUP (o terminal se foi): cancela entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento
+(outras abas, ou a leitura dos discos) o sinal sai como sempre; Ctrl+C como tecla e SIGINT na CLI continuam como estavam.
+**Segundo sinal (INT, TERM ou HUP, em qualquer mistura) durante a espera é engolido**: nunca há `os.Exit` com a TUI aberta (o terminal ficaria em
+alt-screen/raw). O prazo de 10 s é a saída garantida e passa pelo `Run`, que restaura o terminal. Só na **CLI sem TUI** o segundo sinal encerra na
+hora (código 130, `lixSignals`); a TUI não usa esse tratador.
+**Motivo da interrupção:** "Interrompido (Ctrl+C)" só para a tecla; sinal diz "Interrompido pelo sistema" (pt/en/es), na faixa e no relatório
+impresso (`tui.ErrLixSignal` como causa do cancelamento, `Result.BySystem`; na CLI SIGTERM/SIGHUP são "pelo sistema" e SIGINT segue "(Ctrl+C)").
+Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM e INT+TERM; terminal
+restaurado e relatório parcial impresso em todos).
 
 **Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
 "o disco não está mais lá", nada foi apagado; DURANTE o apagar, o relatório parcial (o que saiu e o que ficou) continua na tela e a lista relida só aparece ao fechá-lo), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›

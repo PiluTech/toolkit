@@ -115,7 +115,9 @@ func ResultText(r *Result, l diagfmt.Lang) string {
 	if r.Aborted != "" {
 		fmt.Fprintf(&b, "  ! %s: %s\n", T("a identidade do volume falhou no meio; o resto não foi tocado", "the volume identity failed midway; the rest was not touched", "la identidad del volumen falló a mitad; el resto no se tocó"), textsafe.Line(r.Aborted))
 	}
-	if r.Interrupted {
+	if r.Interrupted && r.BySystem {
+		fmt.Fprintf(&b, "  ! %s\n", T("interrompido pelo sistema: o que consta acima é o parcial", "interrupted by the system: what is listed above is the partial result", "interrumpido por el sistema: lo anterior es el resultado parcial"))
+	} else if r.Interrupted {
 		fmt.Fprintf(&b, "  ! %s\n", T("interrompido (Ctrl+C): o que consta acima é o parcial", "interrupted (Ctrl+C): what is listed above is the partial result", "interrumpido (Ctrl+C): lo anterior es el resultado parcial"))
 	}
 	fmt.Fprintf(&b, "  %s: %d %s · %s (%s)\n", T("Saíram", "Removed", "Borrados"), r.RemovedItems, T("itens", "items", "elementos"),
@@ -222,17 +224,4 @@ func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
 		}
 	}
 	return lines, blocking
-}
-
-// UntestedNote é o aviso que vem ANTES da confirmação do apagar fora do macOS: só lá o apagar foi provado em disco de verdade (imagens
-// virtuais criadas pelo teste). Em Windows e Linux ele roda sobre a mesma API de sistema de arquivos, mas nunca foi provado num disco
-// real. Vazio no macOS. Listar não passa por aqui.
-func UntestedNote(goos string, l diagfmt.Lang) string {
-	if goos == "darwin" {
-		return ""
-	}
-	return diagfmt.T(l,
-		"Aviso, apagar: ainda não testado neste sistema em disco de verdade (só foi provado no macOS). Listar segue normal. Leia o plano com cuidado antes de confirmar.",
-		"Warning, delete: not yet tested on this system on a real disk (only proven on macOS). Listing works as usual. Read the plan carefully before confirming.",
-		"Aviso, borrar: aún no probado en este sistema en un disco real (solo se probó en macOS). Listar funciona igual. Lea el plan con cuidado antes de confirmar.")
 }

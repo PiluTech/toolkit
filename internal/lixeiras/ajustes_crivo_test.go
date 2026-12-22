@@ -110,3 +110,22 @@ func TestApagarCtrlCConferidoACadaItem(t *testing.T) {
 		t.Fatalf("saíram %d itens depois do cancelamento: %+v", res.Items[0].RemovedItems, res.Items[0])
 	}
 }
+
+// O motivo da interrupção sai no relatório: tecla (Ctrl+C) ou sinal do sistema.
+func TestResultTextMotivoDaInterrupcao(t *testing.T) {
+	for _, c := range []struct {
+		by         bool
+		lang       diagfmt.Lang
+		want, nope string
+	}{
+		{false, diagfmt.PT, "interrompido (Ctrl+C)", "pelo sistema"},
+		{true, diagfmt.PT, "interrompido pelo sistema", "Ctrl+C"},
+		{true, diagfmt.EN, "interrupted by the system", "Ctrl+C"},
+		{true, diagfmt.ES, "interrumpido por el sistema", "Ctrl+C"},
+	} {
+		txt := ResultText(&Result{Interrupted: true, BySystem: c.by}, c.lang)
+		if !strings.Contains(txt, c.want) || strings.Contains(txt, c.nope) {
+			t.Errorf("by=%v %v: quer %q sem %q:\n%s", c.by, c.lang, c.want, c.nope, txt)
+		}
+	}
+}

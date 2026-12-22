@@ -126,6 +126,7 @@ var bannedMethods = map[string]bool{
 	"Unmount": true, "Mount": true, "Eject": true, "Remove": true,
 	// escrita em arquivo e processo (o pacote só lê; quem escreve em buffer usa append)
 	"Write": true, "WriteAt": true, "WriteString": true, "Pwrite": true, "Pwritev": true, "Writev": true, "ReadFrom": true,
+	"CopyFS": true, "Copy": true, "CopyN": true, "CopyBuffer": true, "WriteTo": true, "Fallocate": true,
 	"FindProcess": true, "Kill": true, "Signal": true,
 	"StartProcess": true, "Exec": true, "ForkExec": true, "Syscall": true, "Syscall6": true, "RawSyscall": true, "RawSyscall6": true,
 }
@@ -309,7 +310,8 @@ func commandViolations(name string, n ast.Node, execNames map[string]bool) []str
 		for _, el := range x.Elts {
 			kv, ok := el.(*ast.KeyValueExpr)
 			if !ok {
-				continue
+				// campo posicional (exec.Cmd{"/bin/rm", ...}) esconde o comando e o Elevate: só por nome de campo
+				return []string{name + ": exec.Cmd posicional: use nomes de campo"}
 			}
 			key, _ := kv.Key.(*ast.Ident)
 			if key == nil {
@@ -413,12 +415,78 @@ func TestContratoAutoteste(t *testing.T) {
 		{"Run pelo ReadOnlyRunner", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; func f(d D) { exec.ReadOnlyRunner(d.Runner).Run(nil, c) }`, 0},
 		{"Remove do root em apagar.go é a exceção", removeFile, `package p; func f(r R) { r.Remove("a") }`, 0},
 		{"campo Mount não é chamada", "x.go", `package p; func f(v V) string { return v.Mount }`, 0},
+		{"os.CopyFS", "x.go", `package p; import "os"; func f() { os.CopyFS("a", nil) }`, 1},
+		{"CopyFS com apelido", "x.go", `package p; import o "os"; func f() { o.CopyFS("a", nil) }`, 1},
+		{"io.Copy", "x.go", `package p; import "io"; func f(w io.Writer, r io.Reader) { io.Copy(w, r) }`, 1},
+		{"io.CopyN", "x.go", `package p; import "io"; func f(w io.Writer, r io.Reader) { io.CopyN(w, r, 1) }`, 1},
+		{"WriteTo", "x.go", `package p; func f(h H, w W) { h.WriteTo(w) }`, 1},
+		{"exec.Cmd posicional", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{"/bin/rm", nil}`, 1},
+		{"exec.Cmd posicional de ReadOnly", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{name}`, 1},
+		{"exec.Cmd com apelido posicional", "x.go", `package p; import e "github.com/PiluTech/toolkit/internal/exec"; var _ = e.Cmd{"/bin/rm"}`, 1},
+		{"exec.Cmd por nome de campo", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{Name: "/usr/sbin/diskutil", ReadOnly: true}`, 0},
 		{"leitura", "x.go", `package p; import "os"; func f() { os.Lstat("a") }`, 0},
 		{"syscall só de leitura", "x.go", `package p; import "syscall"; var _ syscall.Stat_t; var _ = syscall.EPERM; func f() { var st syscall.Statfs_t; syscall.Statfs("a", &st) }`, 0},
 		{"x/sys só de leitura", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.GetDiskFreeSpaceEx(nil, nil, nil, nil) }`, 0},
 	}
 	for _, c := range cases {
 		if got := sourceViolations(c.file, c.src); len(got) != c.want {
+			t.Errorf("%s: %d violações (%v), esperado %d", c.name, len(got), got, c.want)
+		}
+	}
+}
+
+// foreignSource diz se o arquivo é código de fora do Go (assembly, C, C++, Objective-C, Fortran, SWIG, objeto .syso): o `go build` o
+// compila ou liga ao pacote, e o verificador de .go não o enxerga.
+func foreignSource(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".s", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".m", ".mm", ".f", ".f90", ".for", ".swig", ".swigcxx", ".syso", ".o", ".a", ".sx":
+		return true
+	}
+	return false
+}
+
+func foreignViolations(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if foreignSource(n) {
+			out = append(out, n+": código de fora do Go no pacote (o contrato só confere .go)")
+		}
+	}
+	return out
+}
+
+// O pacote não tem código de fora do Go (.s, .c, .h, .syso...): o verificador só lê .go, e esses arquivos entram no build.
+func TestContratoPacoteSemCodigoForaDoGo(t *testing.T) {
+	var names []string
+	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			names = append(names, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) == 0 {
+		t.Fatal("nenhum arquivo no pacote")
+	}
+	for _, v := range foreignViolations(names) {
+		t.Error(v)
+	}
+}
+
+func TestContratoSemCodigoForaDoGoAutoteste(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want int
+	}{
+		{"x_amd64.s", 1}, {"stub.c", 1}, {"stub.h", 1}, {"x.cc", 1}, {"x.cpp", 1}, {"x.m", 1}, {"x.syso", 1}, {"x.S", 1}, {"sub/x.s", 1},
+		{"x.go", 0}, {"x_test.go", 0}, {"testdata/README.md", 0}, {"testdata/a.plist", 0}, {"testdata/lsblk.json", 0},
+	} {
+		if got := foreignViolations([]string{c.name}); len(got) != c.want {
 			t.Errorf("%s: %d violações (%v), esperado %d", c.name, len(got), got, c.want)
 		}
 	}

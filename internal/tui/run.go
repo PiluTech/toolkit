@@ -30,9 +30,13 @@ type SignalError struct {
 	TimedOut bool
 }
 
+// Error só fala em relatório quando ele existe (Report não vazio): sem ele, manda reler os discos.
 func (e *SignalError) Error() string {
-	if e.TimedOut {
-		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar não terminou em %v e não há relatório; leia os discos de novo para ver o que ficou", e.Signal, signalWait)
+	switch {
+	case e.TimedOut:
+		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar não terminou em %v; leia os discos de novo para ver o que ficou", e.Signal, signalWait)
+	case e.Report == "":
+		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; leia os discos de novo para ver o que ficou", e.Signal)
 	}
 	return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou", e.Signal)
 }
@@ -66,8 +70,10 @@ func run(ctx context.Context, o Options, popts []tea.ProgramOption, tabs ...Tab)
 	return runBuilt(ctx, o, popts, tabs, func() *Model { return New(o, tabs...) })
 }
 
-func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []Tab, build func() *Model) error {
-	ctx, cancel := context.WithCancel(ctx)
+func runBuilt(parent context.Context, o Options, popts []tea.ProgramOption, tabs []Tab, build func() *Model) error {
+	// O programa NÃO morre com o cancelamento do ctx do chamador: o main cancela o ctx em SIGINT (signal.NotifyContext) e o Bubble
+	// Tea voltaria na hora, sem esperar o apagar. O cancelamento do pai vira um sinal SIGINT tratado como os outros (abaixo).
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
 	for _, t := range tabs {
 		if cs, ok := t.(ContextSetter); ok {
@@ -94,13 +100,18 @@ func runBuilt(ctx context.Context, o Options, popts []tea.ProgramOption, tabs []
 	var got atomic.Value // o primeiro sinal recebido
 	var timedOut atomic.Bool
 	go func() {
+		var s os.Signal
 		select {
-		case s := <-sigs:
-			got.Store(&s)
-			p.Send(signalMsg{sig: s}) // sem apagar em curso a raiz sai como sempre; com ele, para entre os itens e espera
+		case s = <-sigs:
+		case <-parent.Done(): // SIGINT pego pelo main (ou cancelamento externo): mesmo caminho do sinal
+			s = syscall.SIGINT
 		case <-ctx.Done():
 			return
 		}
+		got.Store(&s)
+		p.Send(signalMsg{sig: s}) // sem apagar em curso a raiz sai como sempre; com ele, para entre os itens e espera
+		// Daqui até o prazo, qualquer outro sinal (INT, TERM, HUP, em qualquer mistura) é engolido: nunca se encerra o processo com a
+		// TUI aberta (o terminal ficaria em alt-screen/raw). O prazo é a saída garantida e passa por aqui, que restaura a tela.
 		select {
 		case <-time.After(signalWait):
 			timedOut.Store(true)
