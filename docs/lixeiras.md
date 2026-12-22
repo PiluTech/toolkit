@@ -180,10 +180,14 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   candidato (`NO NAME`) não identifica o volume: vale o ponto de montagem. `--sim` substitui a digitação e **só junto de `--volume`**.
   Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura.
 - **O plano vale por pouco tempo:** depois da confirmação o volume é aberto, a identidade provada e a raiz lida de novo. Se uma pasta foi
-  trocada (identidade) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
+  trocada (identidade e `ModTime`: `SameFile` sozinho não percebe pasta recriada que herdou o inode) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
   novo (até 3 vezes). Com `--sim` não há a quem mostrar: **recusa com código ≠ 0**.
 - **`--json`:** o stdout é só o JSON (`dry_run`, `volumes[{volume, plan, result}]`); plano, pergunta e avisos vão para o stderr.
-- **Saída:** código ≠ 0 se algo ficou, falhou, foi interrompido ou o plano mudou com `--sim`. Ctrl+C só vale durante o apagar: para entre
+- **Recusas nunca somem:** volume recusado (imagem, EFI, sistema), NTFS no macOS, somente leitura, lista incompleta, leitura cortada e lixeira
+  bloqueada aparecem com o motivo (texto e `blocked` no `--json`). "Nada marcado para apagar" com código 0 só vale quando a leitura foi
+  completa. Falha da listagem (`skipped`), lista incompleta ou qualquer recusa de um volume pedido por `--volume` saem com código ≠ 0.
+- **Saída:** código ≠ 0 se algo ficou, falhou, foi interrompido ou o plano mudou com `--sim`. Ctrl+C num volume mostra o parcial e **não
+  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: para entre
   itens (e a cada 64 nomes dentro de uma pasta) e mostra o parcial.
 - **Relatório:** por pasta o que saiu, o que ficou e por quê (`permissao`, `outro-ponto`, `mudou`, `nao-vazia`, `profundidade`, `erro`,
   `interrompido`), os itens e bytes removidos (`removed_items` conta o que havia **dentro** da pasta, como o plano; `removed_bytes` é a

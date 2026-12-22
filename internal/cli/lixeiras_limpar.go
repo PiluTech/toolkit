@@ -65,6 +65,8 @@ type limparVolumeOut struct {
 	Plan   []lixeiras.Entry `json:"plan"`
 	Result *lixeiras.Result `json:"result,omitempty"`
 	Err    string           `json:"err,omitempty"`
+	// Blocked: por que algo NÃO pode ser apagado neste volume (recusa, leitura incompleta, lixeira bloqueada, NTFS no macOS...)
+	Blocked []string `json:"blocked,omitempty"`
 }
 
 func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFlags) error {
@@ -110,16 +112,41 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 	}
 	var outs []limparVolumeOut
 	failed := []string{}
+	in := bufio.NewReader(deps.stdin()) // um leitor só para o comando todo: o buffer de um prompt não pode engolir o do seguinte
+	for _, s := range rep.Skipped {
+		_, _ = fmt.Fprintf(planOut, "! %s: %s\n", T("não deu para ler", "could not read", "no se pudo leer"), textsafe.Line(s))
+	}
+	if len(rep.Skipped) > 0 {
+		failed = append(failed, T("leitura incompleta", "incomplete read", "lectura incompleta")) // nada de "nada a apagar" com sucesso
+	}
+	interrupted := false
 	for _, vr := range rep.Volumes {
+		lines, blocking := lixeiras.Blocked(vr, lang)
+		if len(lines) > 0 && (vr.Volume.Eligible || f.volume != "") {
+			_, _ = fmt.Fprintf(planOut, "\n%s: %s\n", T("Volume", "Volume", "Volumen"), textsafe.Line(volumeLabel(vr.Volume)))
+			for _, ln := range lines {
+				_, _ = fmt.Fprintf(planOut, "  ! %s\n", textsafe.Line(ln))
+			}
+		}
+		// pedido por --volume (ou lista incompleta): recusa e problema de leitura saem com código ≠ 0
+		if blocking && (f.volume != "" || vr.Incomplete) {
+			failed = append(failed, volumeLabel(vr.Volume))
+		}
 		if !vr.Volume.Eligible || vr.Incomplete {
+			if len(lines) > 0 && (f.volume != "" || vr.Volume.Eligible) {
+				outs = append(outs, limparVolumeOut{Volume: vr.Volume, Plan: []lixeiras.Entry{}, Blocked: lines})
+			}
 			continue
 		}
 		sel := lixeiras.Select(vr.Entries, incl)
+		vo := limparVolumeOut{Volume: vr.Volume, Plan: sel, Blocked: lines}
 		if len(sel) == 0 {
+			if len(lines) > 0 {
+				outs = append(outs, vo)
+			}
 			continue
 		}
-		vo := limparVolumeOut{Volume: vr.Volume, Plan: sel}
-		err := limparVolume(ctx, planOut, errOut, deps, f, lang, vr.Volume, cands, incl, sel, &vo)
+		err := limparVolume(ctx, planOut, errOut, in, deps, f, lang, vr.Volume, cands, incl, sel, &vo)
 		if err != nil {
 			vo.Err = textsafe.Line(err.Error())
 			failed = append(failed, volumeLabel(vr.Volume))
@@ -128,9 +155,16 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 			failed = append(failed, volumeLabel(vr.Volume))
 		}
 		outs = append(outs, vo)
+		if vo.Result != nil && vo.Result.Interrupted {
+			interrupted = true
+			break // Ctrl+C: não pergunta pelo volume seguinte
+		}
 	}
-	if len(outs) == 0 {
-		_, _ = fmt.Fprintln(planOut, T("Nada marcado para apagar.", "Nothing marked for deletion.", "Nada marcado para borrar."))
+	if interrupted {
+		_, _ = fmt.Fprintln(errOut, T("Interrompido: os outros volumes não foram tocados.", "Interrupted: the other volumes were not touched.", "Interrumpido: los demás volúmenes no se tocaron."))
+	}
+	if len(outs) == 0 && len(failed) == 0 {
+		_, _ = fmt.Fprintln(planOut, T("Nada marcado para apagar (a leitura foi completa).", "Nothing marked for deletion (the read was complete).", "Nada marcado para borrar (la lectura fue completa)."))
 	}
 	if f.json {
 		b, jerr := json.MarshalIndent(struct {
@@ -168,7 +202,7 @@ func includeMsg(e *lixeiras.IncludeError, l diagfmt.Lang) string {
 }
 
 // limparVolume mostra, confirma e apaga UM volume.
-func limparVolume(ctx context.Context, planOut, errOut io.Writer, deps Deps, f limparFlags, lang diagfmt.Lang, v lixeiras.Volume, cands []lixeiras.Volume, incl map[string]bool, shown []lixeiras.Entry, vo *limparVolumeOut) error {
+func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Reader, deps Deps, f limparFlags, lang diagfmt.Lang, v lixeiras.Volume, cands []lixeiras.Volume, incl map[string]bool, shown []lixeiras.Entry, vo *limparVolumeOut) error {
 	T := func(pt, en, es string) string { return diagfmt.T(lang, pt, en, es) }
 	_, _ = fmt.Fprint(planOut, textsafe.Multiline(lixeiras.PlanText(v, shown, lang)))
 	if f.dryRun {
@@ -179,13 +213,12 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, deps Deps, f l
 	if !ok && !f.sim {
 		return errors.New(T("não há nome imprimível para confirmar este volume: nada foi apagado", "no printable name to confirm this volume: nothing was deleted", "no hay un nombre imprimible para confirmar este volumen: no se borró nada"))
 	}
-	rd := bufio.NewReader(deps.stdin()) // um leitor só: o buffer do primeiro prompt não pode engolir a resposta do segundo
 	confirm := func() (bool, error) {
 		if f.sim {
 			return true, nil
 		}
 		_, _ = fmt.Fprintf(errOut, T("\nDigite o nome do volume (%s) para apagar, ou Enter para cancelar: ", "\nType the volume name (%s) to delete, or Enter to cancel: ", "\nEscriba el nombre del volumen (%s) para borrar, o Enter para cancelar: "), textsafe.Line(token))
-		line, err := rd.ReadString('\n')
+		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			return false, nil
 		}

@@ -53,6 +53,11 @@ func openOwnSubRoot(r *os.Root, mount, parent, name string, uid int) (*os.Root, 
 	if kindOf(pfi) != "pasta" || !sameDev(pfi, rootDev) {
 		return nil, nil, errNoSub
 	}
+	// o .Trashes que o CAMINHO do ponto de montagem alcança tem de ser o mesmo que a raiz aberta vê (ponto de montagem trocado por
+	// um link para outra pasta do mesmo dispositivo não passa)
+	if afi, err := os.Lstat(filepath.Join(mount, parent)); err != nil || !os.SameFile(pfi, afi) {
+		return nil, nil, errNoSub
+	}
 	abs := filepath.Join(mount, parent, name)
 	sfi, err := os.Lstat(abs)
 	if err != nil {

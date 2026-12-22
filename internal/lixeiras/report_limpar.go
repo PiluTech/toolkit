@@ -167,3 +167,41 @@ func leftText(lf Left, l diagfmt.Lang) string {
 	}
 	return T("(erro)", "(error)", "(error)") + detail(lf.Err)
 }
+
+// Blocked explica, em linhas de texto, por que um volume lido NÃO pode ser apagado (ou não por inteiro): recusa do volume, leitura
+// incompleta, lixeira/resto bloqueado e as notas que dizem o limite (NTFS no macOS, somente leitura, permissão, tempo). blocking é
+// true quando algo que o usuário pediria para apagar ficou de fora: a CLI sai com código ≠ 0 se foi pedido por --volume.
+func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
+	if !vr.Volume.Eligible {
+		lines = append(lines, refusalText(vr.Volume.Refusal, l))
+		blocking = true
+	}
+	if vr.Err != "" {
+		lines = append(lines, textsafe.Line(vr.Err))
+		blocking = true
+	}
+	if vr.Incomplete {
+		blocking = true
+	}
+	for _, e := range vr.Entries {
+		if e.Category == CatShowOnly || e.Deletable {
+			continue
+		}
+		reason := whyText(e.Why, l)
+		if e.State == StateNoPerm || e.State == StateError {
+			reason = diagfmt.T(l, "não foi lida por inteiro", "was not read in full", "no se leyó por completo")
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s", e.Name, reason))
+		blocking = true
+	}
+	for _, n := range vr.Notes {
+		switch n.Code {
+		case NoteNTFSMac, NoteReadOnly, NoteNoPermMac, NoteNoPerm, NoteNoPermOp, NoteTrashesNoRead, NoteIncomplete, NoteTimeout, NoteIdentityLost, NoteOpenFailed:
+			lines = append(lines, noteText(n.Code, l))
+			if n.Code == NoteNTFSMac || n.Code == NoteReadOnly || n.Code == NoteIncomplete || n.Code == NoteTimeout || n.Code == NoteIdentityLost || n.Code == NoteOpenFailed {
+				blocking = true
+			}
+		}
+	}
+	return lines, blocking
+}

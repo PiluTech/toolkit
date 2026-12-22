@@ -209,3 +209,126 @@ func TestLimparIngles(t *testing.T) {
 		t.Errorf("ES:\n%s", out)
 	}
 }
+
+func setReport(t *testing.T, deps *Deps, rep *lixeiras.Report) {
+	t.Helper()
+	d, _ := lixDeps(t, rep, "")
+	deps.Lixeiras.Collect = d.Lixeiras.Collect
+}
+
+// Recusa nunca vira "nada a apagar" com código 0: o motivo aparece e a saída é ≠ 0 quando o volume foi pedido.
+func TestLimparRecusasTemMotivoESaidaDiferenteDeZero(t *testing.T) {
+	trash := lixeiras.Entry{Raw: "$RECYCLE.BIN", Name: "$RECYCLE.BIN", Pattern: "$RECYCLE.BIN", Category: lixeiras.CatTrash, Origin: lixeiras.OriginWindows, Kind: "pasta", State: lixeiras.StateOK, Items: 3, Bytes: 10}
+	mk := func(mut func(vr *lixeiras.VolumeReport)) *lixeiras.Report {
+		vr := lixeiras.VolumeReport{Volume: lixeiras.Volume{Mount: "/Volumes/X", Label: "X", FS: "exfat", Mounted: true, Eligible: true}, Entries: []lixeiras.Entry{trash}}
+		mut(&vr)
+		return &lixeiras.Report{OS: "darwin", Volumes: []lixeiras.VolumeReport{vr}}
+	}
+	cases := map[string]struct {
+		rep  *lixeiras.Report
+		want string
+	}{
+		"ntfs no mac": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Volume.FS = "ntfs"
+			vr.Entries[0].Why = lixeiras.WhyReadOnly
+			vr.Notes = []lixeiras.Note{{Code: lixeiras.NoteNTFSMac}}
+		}), "NTFS no macOS é só leitura"},
+		"somente leitura": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Entries[0].Why = lixeiras.WhyReadOnly
+			vr.Notes = []lixeiras.Note{{Code: lixeiras.NoteReadOnly}}
+		}), "somente leitura"},
+		"imagem": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Volume.Eligible, vr.Volume.Refusal, vr.Entries = false, lixeiras.RefImage, nil
+		}), "imagem de disco montada"},
+		"partição EFI": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Volume.Eligible, vr.Volume.Refusal, vr.Entries = false, lixeiras.RefPartition, nil
+		}), "partição de serviço"},
+		"lista incompleta": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Incomplete, vr.Err = true, "limite de entradas"
+			vr.Entries[0].Why = lixeiras.WhyIncomplete
+			vr.Notes = []lixeiras.Note{{Code: lixeiras.NoteIncomplete}}
+		}), "NÃO terminou"},
+		"leitura cortada": {mk(func(vr *lixeiras.VolumeReport) {
+			vr.Entries[0].Why, vr.Entries[0].Truncated = lixeiras.WhyTruncated, true
+		}), "foi cortada pelo limite"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			deps, fp, prep := limparSetup(t, "", false, "")
+			setReport(t, &deps, c.rep)
+			out, errOut, err := runLimparCmd(t, deps, "--volume", "/Volumes/X", "--sim")
+			if err == nil || *prep != 0 || fp.executed != 0 {
+				t.Fatalf("err=%v prepares=%d executed=%d\n%s", err, *prep, fp.executed, out)
+			}
+			if !strings.Contains(out+errOut, c.want) {
+				t.Errorf("sem o motivo %q:\n%s%s", c.want, out, errOut)
+			}
+		})
+	}
+}
+
+func TestLimparFalhaDaListagemNaoEhNadaAApagar(t *testing.T) {
+	deps, _, _ := limparSetup(t, "", false, "")
+	setReport(t, &deps, &lixeiras.Report{OS: "darwin", Skipped: []string{"diskutil: saiu com 1"}})
+	out, _, err := runLimparCmd(t, deps, "--dry-run")
+	if err == nil || !strings.Contains(out, "não deu para ler") || strings.Contains(out, "Nada marcado") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestLimparNadaMarcadoComLeituraCompletaSaiZero(t *testing.T) {
+	deps, _, _ := limparSetup(t, "", false, "")
+	setReport(t, &deps, &lixeiras.Report{OS: "darwin", Volumes: []lixeiras.VolumeReport{{Volume: lixeiras.Volume{Mount: "/", Label: "Macintosh HD", Mounted: true, Refusal: lixeiras.RefSystem}}}})
+	out, _, err := runLimparCmd(t, deps, "--dry-run")
+	if err != nil || !strings.Contains(out, "Nada marcado para apagar (a leitura foi completa)") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestLimparJSONTrazOMotivoDaRecusa(t *testing.T) {
+	deps, _, _ := limparSetup(t, "", false, "")
+	setReport(t, &deps, &lixeiras.Report{OS: "darwin", Volumes: []lixeiras.VolumeReport{{Volume: lixeiras.Volume{Mount: "/Volumes/X", Label: "X", Mounted: true, Refusal: lixeiras.RefImage}}}})
+	out, _, err := runLimparCmd(t, deps, "--json", "--dry-run", "--volume", "/Volumes/X")
+	var doc struct {
+		Volumes []struct {
+			Blocked []string `json:"blocked"`
+		} `json:"volumes"`
+	}
+	if err == nil || json.Unmarshal([]byte(out), &doc) != nil || len(doc.Volumes) != 1 || len(doc.Volumes[0].Blocked) == 0 {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+}
+
+// Ctrl+C num volume: o parcial é mostrado e o volume seguinte NÃO é nem perguntado; uma única leitura de stdin serve o comando.
+func TestLimparInterrompidoNaoPerguntaPeloProximoVolume(t *testing.T) {
+	two := lixReport()
+	second := two.Volumes[0]
+	second.Volume.Mount, second.Volume.Label = "/Volumes/OUTRO", "OUTRO"
+	two.Volumes = []lixeiras.VolumeReport{two.Volumes[0], second}
+	two.Volumes[0].Volume.Label = "UM"
+	deps, fp, prep := limparSetup(t, "", true, "UM\nOUTRO\n")
+	setReport(t, &deps, two)
+	fp.result.Interrupted = true
+	fp.result.Items[0].Status = lixeiras.StatusInterrupted
+	out, errOut, err := runLimparCmd(t, deps)
+	if err == nil || fp.executed != 1 || *prep != 1 {
+		t.Fatalf("err=%v executed=%d prepares=%d\n%s", err, fp.executed, *prep, out)
+	}
+	if !strings.Contains(errOut, "Interrompido: os outros volumes não foram tocados") || strings.Contains(errOut, "OUTRO") && strings.Contains(errOut, "Digite o nome do volume (OUTRO)") {
+		t.Errorf("errOut = %s", errOut)
+	}
+}
+
+func TestLimparDoisVolumesUmaSoLeituraDeStdin(t *testing.T) {
+	two := lixReport()
+	second := two.Volumes[0]
+	second.Volume.Mount, second.Volume.Label = "/Volumes/OUTRO", "OUTRO"
+	two.Volumes = []lixeiras.VolumeReport{two.Volumes[0], second}
+	two.Volumes[0].Volume.Label = "UM"
+	deps, fp, _ := limparSetup(t, "", true, "UM\nOUTRO\n")
+	setReport(t, &deps, two)
+	_, _, err := runLimparCmd(t, deps)
+	if err != nil || fp.executed != 2 {
+		t.Fatalf("o buffer do primeiro prompt engoliu o segundo: err=%v executed=%d", err, fp.executed)
+	}
+}

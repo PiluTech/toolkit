@@ -205,7 +205,7 @@ func ParseInclude(names []string) (map[string]bool, error) {
 func Select(es []Entry, include map[string]bool) []Entry {
 	var out []Entry
 	for _, e := range es {
-		if !e.Deletable {
+		if !e.Deletable || (e.Sub != "" && e.Items == 0) { // subpasta própria já vazia: não há o que apagar nem o que confirmar
 			continue
 		}
 		if e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) {
@@ -226,7 +226,9 @@ func SameSelection(shown, fresh []Entry) bool {
 		if a.Raw != b.Raw || a.Sub != b.Sub || a.Kind != b.Kind {
 			return false
 		}
-		if a.ident != nil && b.ident != nil && !os.SameFile(a.ident, b.ident) {
+		// SameFile sozinho não percebe uma pasta recriada que herdou o mesmo inode (ext4 reaproveita): o ModTime da pasta de topo
+		// também tem de ser o mesmo. Qualquer mudança dentro dela também mexe nele, e então o plano é mostrado de novo (conservador).
+		if a.ident != nil && b.ident != nil && (!os.SameFile(a.ident, b.ident) || !a.ident.ModTime().Equal(b.ident.ModTime())) {
 			return false
 		}
 		if b.Items > a.Items+a.Items/10+100 || b.Bytes > a.Bytes+a.Bytes/10+1_000_000 {
@@ -381,6 +383,10 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 		return
 	}
 	if err := p.recheck(ctx); err != nil {
+		if ctx.Err() != nil { // Ctrl+C durante a conferência não é falha de identidade
+			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
+			return
+		}
 		skip(it, LeftIdentity, err)
 		return
 	}
@@ -540,7 +546,7 @@ func (t *tally) remove(dir *os.Root, name, rel string, fi fs.FileInfo) {
 func (t *tally) empty(dir *os.Root, rel string, depth int) {
 	names, err := readNames(dir)
 	if err != nil {
-		t.addLeft(rel+".", LeftError, err)
+		t.addLeft(rel+".", leftCode(err), err)
 	}
 	for _, n := range names {
 		if t.steps++; t.steps%64 == 0 && t.ctx.Err() != nil {
@@ -574,7 +580,7 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		}
 		child, err := dir.OpenRoot(n)
 		if err != nil {
-			t.addLeft(rel+n, LeftError, err)
+			t.addLeft(rel+n, leftCode(err), err)
 			continue
 		}
 		if st, err := child.Stat("."); err != nil || !os.SameFile(st, fi) {
@@ -590,6 +596,13 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		}
 		t.remove(dir, n, rel, fi)
 	}
+}
+
+func leftCode(err error) string {
+	if errors.Is(err, fs.ErrPermission) {
+		return LeftPerm
+	}
+	return LeftError
 }
 
 func readNames(dir *os.Root) ([]string, error) {

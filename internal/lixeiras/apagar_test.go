@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -214,7 +215,10 @@ func TestApagarPastaRecriadaNaoEhADoPlano(t *testing.T) {
 	f := newVolFixture(t)
 	f.put(t, "$RECYCLE.BIN/S-1/$I1", "i")
 	p := f.prepare(t)
-	_ = os.RemoveAll(f.path("$RECYCLE.BIN"))
+	// a pasta antiga vai para o lado (o inode dela continua ocupado: em ext4 um RemoveAll deixaria o novo reaproveitá-lo)
+	if err := os.Rename(f.path("$RECYCLE.BIN"), f.path("lado")); err != nil {
+		t.Fatal(err)
+	}
 	f.put(t, "$RECYCLE.BIN/novo-do-usuario.txt", "importante")
 	res := p.Execute(context.Background())
 	if res.OK() || res.Items[0].Reason != LeftChanged || !exists(f.path("$RECYCLE.BIN/novo-do-usuario.txt")) {
@@ -250,32 +254,57 @@ func TestApagarLinkDentroRemoveSoOLink(t *testing.T) {
 	}
 }
 
-// Link trocado no meio da árvore (dentro de uma subpasta): a pasta aberta tem de ser a que o Lstat viu.
+// No meio da árvore: a subpasta "a" é trocada entre o Lstat e o OpenRoot. O descritor aberto tem de ser o que o Lstat viu.
 func TestApagarSubpastaTrocadaPorLinkInternoNaoSegue(t *testing.T) {
 	f := newVolFixture(t)
 	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
-	f.put(t, "$RECYCLE.BIN/S-1/keep/protegido", "p")
 	p := f.prepare(t)
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "a" {
 			return
 		}
 		_ = os.RemoveAll(f.path("$RECYCLE.BIN/S-1/a"))
-		_ = os.Symlink("keep", f.path("$RECYCLE.BIN/S-1/a"))
+		// o alvo nasce AGORA (não está na lista de nomes lida): o link para ele fica DENTRO da mesma raiz, e o os.Root o seguiria
+		f.put(t, "$RECYCLE.BIN/S-1/alvo/protegido", "p")
+		_ = os.Symlink("alvo", f.path("$RECYCLE.BIN/S-1/a"))
 	}
 	p.deps = f.deps
 	res := p.Execute(context.Background())
-	it := res.Items[0]
 	found := false
-	for _, l := range it.Left {
-		if l.Code == LeftChanged {
-			found = true
-		}
+	for _, l := range res.Items[0].Left {
+		found = found || (l.Code == LeftChanged && strings.HasSuffix(l.Path, "a"))
 	}
-	// "a" virou link: ou o Lstat já o viu como link e saiu o link (nada seguido), ou a troca foi pega no SameFile (mudou). Em
-	// nenhum dos dois casos se entra em "keep" PELO LINK; "keep" é lixeira e sai pelo próprio nome.
-	if !found && it.RemovedItems == 0 {
-		t.Fatalf("it = %+v", it)
+	if !found {
+		t.Fatalf("o link para keep não foi pego pelo SameFile: %+v", res.Items[0])
+	}
+	if res.OK() {
+		t.Error("troca no meio tem de dar não-OK")
+	}
+	if b, err := os.ReadFile(f.path("$RECYCLE.BIN/S-1/alvo/protegido")); err != nil || string(b) != "p" {
+		t.Errorf("o alvo do link foi tocado: %q %v", b, err)
+	}
+}
+
+// A subpasta é trocada por OUTRA pasta real com o mesmo nome (conteúdo novo do usuário): não é a do plano, e o que há nela fica.
+func TestApagarSubpastaRecriadaNoMeioNaoApagaOConteudoNovo(t *testing.T) {
+	f := newVolFixture(t)
+	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
+	p := f.prepare(t)
+	f.deps.beforeOpen = func(_ *os.Root, name string) {
+		if name != "a" {
+			return
+		}
+		_ = os.Rename(f.path("$RECYCLE.BIN/S-1/a"), f.path("lado-a"))
+		f.put(t, "$RECYCLE.BIN/S-1/a/novo", "do-usuario")
+	}
+	p.deps = f.deps
+	res := p.Execute(context.Background())
+	found := false
+	for _, l := range res.Items[0].Left {
+		found = found || l.Code == LeftChanged
+	}
+	if !found || !exists(f.path("$RECYCLE.BIN/S-1/a/novo")) {
+		t.Fatalf("a pasta nova tinha de ficar intacta: %+v", res.Items[0])
 	}
 }
 
@@ -539,7 +568,9 @@ func TestRescanPastaTrocadaMudou(t *testing.T) {
 	f := newVolFixture(t)
 	f.put(t, "$RECYCLE.BIN/a", "a")
 	p := f.prepare(t)
-	_ = os.RemoveAll(f.path("$RECYCLE.BIN"))
+	if err := os.Rename(f.path("$RECYCLE.BIN"), f.path("lado")); err != nil {
+		t.Fatal(err)
+	}
 	f.put(t, "$RECYCLE.BIN/a", "a")
 	if ch, err := p.Rescan(context.Background()); err != nil || !ch {
 		t.Fatalf("pasta recriada tem de mudar a identidade: changed=%v err=%v", ch, err)
@@ -552,4 +583,36 @@ func mapFS(files ...string) fstest.MapFS {
 		m[p] = file(1)
 	}
 	return m
+}
+
+func TestSameSelectionPercebePastaRecriadaComOMesmoInode(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fi1, _ := os.Lstat(filepath.Join(dir, "a"))
+	// mesmo arquivo (SameFile verdadeiro), mas a pasta mudou por dentro: o ModTime muda e o plano é mostrado de novo
+	if err := os.WriteFile(filepath.Join(dir, "a", "x"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := fi1.ModTime().Add(1e9 * 5)
+	if err := os.Chtimes(filepath.Join(dir, "a"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	fi2, _ := os.Lstat(filepath.Join(dir, "a"))
+	if !os.SameFile(fi1, fi2) {
+		t.Fatal("o teste precisa de SameFile verdadeiro")
+	}
+	a := Entry{Raw: "a", Kind: "pasta", ident: fi1}
+	b := Entry{Raw: "a", Kind: "pasta", ident: fi2}
+	if SameSelection([]Entry{a}, []Entry{b}) {
+		t.Error("ModTime diferente tem de invalidar o plano")
+	}
+}
+
+func TestSubpastaVaziaNaoEntraNoPlano(t *testing.T) {
+	es := []Entry{{Raw: ".Trashes", Sub: ".Trashes/501", Deletable: true, DefaultMarked: true, Items: 0}, {Raw: ".Trashes", Sub: ".Trashes/501", Deletable: true, DefaultMarked: true, Items: 2}}
+	if got := Select(es, nil); len(got) != 1 || got[0].Items != 2 {
+		t.Errorf("Select = %+v", got)
+	}
 }
