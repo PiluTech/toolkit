@@ -308,15 +308,17 @@ sai na hora. **Sinais na TUI (SIGINT, SIGTERM, SIGHUP; SIGINT como sinal, `kill 
 `tui.Run` desliga o tratador de sinais do Bubble Tea (que trata SIGTERM como `Quit`) e NÃO morre com o cancelamento do ctx que o `main` faz em SIGINT
 (`signal.NotifyContext`): esse cancelamento vira um SIGINT tratado como os outros (`signalMsg`, `SignalHandler`). Com o apagar em andamento o sinal
 cancela **entre os itens**, o `Run` **espera o Execute terminar (até 10 s)**, restaura a tela, imprime o **relatório parcial** no terminal e sai com
-**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`) e a mensagem não fala em
-relatório (só fala quando ele existe). SIGHUP (o terminal se foi): cancela entre os itens e sai, **sem imprimir relatório**. Sem apagar em andamento
-(outras abas, ou a leitura dos discos) o sinal sai como sempre; Ctrl+C como tecla e SIGINT na CLI continuam como estavam.
-**Segundo sinal (INT, TERM ou HUP, em qualquer mistura) durante a espera é engolido**: nunca há `os.Exit` com a TUI aberta (o terminal ficaria em
-alt-screen/raw). O prazo de 10 s é a saída garantida e passa pelo `Run`, que restaura o terminal. Só na **CLI sem TUI** o segundo sinal encerra na
-hora (código 130, `lixSignals`); a TUI não usa esse tratador.
+**código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`). A mensagem de saída só diz o
+que aconteceu: cita o relatório apenas quando ele foi impresso, e sem terminar o apagar manda ler os discos de novo (`Unfinished`: "saiu antes de o
+apagar terminar"). SIGHUP (o terminal se foi): cancela entre os itens, **espera o mesmo prazo** e sai, **sem imprimir nem citar relatório**. Sem apagar
+em andamento (outras abas, ou a leitura dos discos) o sinal sai como sempre; SIGINT na CLI continua como estava.
+**Depois do primeiro sinal, outro sinal (INT, TERM ou HUP, em qualquer mistura) e o Ctrl+C digitado são engolidos**: a tela mostra "Encerrando:
+termina o item atual e fecha a tela." e nunca há `os.Exit` com a TUI aberta (o terminal ficaria em alt-screen/raw). O prazo de 10 s é a saída
+garantida e passa pelo `Run`, que restaura o terminal. O "Ctrl+C de novo encerra na hora" vale só sem sinal. Só na **CLI sem TUI** o segundo sinal
+encerra na hora (código 130, `lixSignals`); a TUI não usa esse tratador.
 **Motivo da interrupção:** "Interrompido (Ctrl+C)" só para a tecla; sinal diz "Interrompido pelo sistema" (pt/en/es), na faixa e no relatório
 impresso (`tui.ErrLixSignal` como causa do cancelamento, `Result.BySystem`; na CLI SIGTERM/SIGHUP são "pelo sistema" e SIGINT segue "(Ctrl+C)").
-Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM e INT+TERM; terminal
+Provado em pty de verdade (`tui_sinais_darwin_test.go`: imagem exFAT criada e removida pelo teste; INT, TERM+TERM, INT+TERM e TERM seguido de Ctrl+C digitado; terminal
 restaurado e relatório parcial impresso em todos).
 
 **Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (antes do apagar, `ErrLixGone`:
@@ -418,6 +420,32 @@ saem com o campo aberto e o Ctrl+C em duas etapas), `internal/cli/tui_lixeiras_t
 que saiu, Model de ponta a ponta), `internal/lixeiras/selectby_test.go` e, **numa imagem de disco criada e desanexada pelo próprio teste**,
 `internal/lixeiras/tui_real_darwin_test.go` (`TOOLKIT_REAL_VOLUME_TEST=1`, pelo build-slot e FORA do sandbox): lê, abre o disco, tenta sem o
 nome (nada sai) e com o nome (as pastas saem; as sentinelas ficam iguais). Só nos testes (`export_test.go`) a listagem aceita a imagem; não há flag nem variável para isso.
+
+## Teste num pendrive que dá para perder (macOS)
+
+O apagar ainda não foi provado num disco físico (os testes usam imagem de disco, que o binário normal recusa). Use um pendrive **que você possa
+perder**, em exFAT ou FAT32 (NTFS no macOS é só leitura). Troque `NOME` pelo nome do pendrive no Finder. O binário fica fora do git, em
+`~/toolkit-teste/toolkit` (na raiz do repo, na `main`: `go build -o ~/toolkit-teste/toolkit ./cmd/toolkit`).
+
+1. Ligue o pendrive e confira o nome e o que já há nele: `ls -A /Volumes/NOME`.
+2. Crie as pastas de exemplo (uma da lixeira do Windows, uma do Linux) e um arquivo que tem de sobreviver, com as aspas como estão:
+
+   ```sh
+   P="/Volumes/NOME" && test -d "$P" &&
+     mkdir -p "$P/"'$RECYCLE.BIN/S-1-5-21-1' "$P/.Trash-1000/files" &&
+     echo x > "$P/"'$RECYCLE.BIN/S-1-5-21-1/$I0001' &&
+     echo x > "$P/.Trash-1000/files/foto.txt" &&
+     echo "nao apagar" > "$P/leia-me.txt" && ls -A "$P"
+   ```
+
+3. Abra o app com `~/toolkit-teste/toolkit` e tecle `6` ("Limpar as lixeiras de SSD e pendrive"). Se o macOS pedir acesso ao volume removível,
+   permita (depois: Ajustes do Sistema › Privacidade e Segurança).
+4. Confira que o pendrive aparece e que o disco do Mac aparece como recusado. Vá até o pendrive com `↑↓` e tecle `Enter`.
+5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`.Spotlight-V100`, `.fseventsd`), se aparecerem,
+   desmarcados. `p` mostra o plano sem apagar nada.
+6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer.
+7. Leia o resultado (o que saiu, o que ficou, o espaço livre), tecle `Esc` e depois `q` para sair.
+8. Confira de novo: `ls -A /Volumes/NOME` sem `$RECYCLE.BIN` nem `.Trash-1000`, e `cat /Volumes/NOME/leia-me.txt` ainda diz `nao apagar`.
 
 ## A VERIFICAR em máquina real (aba)
 

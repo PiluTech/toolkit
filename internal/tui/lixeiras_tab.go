@@ -246,6 +246,8 @@ func (t *LixTab) OnSignal() bool {
 		return false
 	}
 	t.signaled, t.interrupting = true, true
+	t.setNotice(t.tr("Encerrando: termina o item atual e fecha a tela.", "Closing: finishes the current item and closes the screen.",
+		"Cerrando: termina el elemento actual y cierra la pantalla."), true)
 	if t.cancelBySignal != nil {
 		t.cancelBySignal()
 	}

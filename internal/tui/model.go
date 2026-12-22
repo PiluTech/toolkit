@@ -264,6 +264,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...)
 		}
 	case tea.KeyPressMsg:
+		if m.sigBusy {
+			// depois de um sinal com o apagar em andamento nenhuma tecla age, nem Ctrl+C: a tela fecha quando o Execute terminar
+			// ou no prazo dos sinais (runBuilt)
+			return m, nil
+		}
 		if m.w < MinWidth || m.h < MinHeight {
 			// Terminal pequeno demais: a tela só mostra o aviso, então nenhuma tecla pode agir sobre o que está oculto (uma
 			// confirmação aberta nunca aceita às cegas). Só Ctrl+C (sair) e Esc (cancelar, que é seguro) passam.

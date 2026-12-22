@@ -23,22 +23,29 @@ var ErrUpdateRequested = errors.New("atualização pedida")
 
 // SignalError é o que o Run devolve quando um sinal (SIGTERM, SIGHUP) encerrou a TUI com o apagar das lixeiras em andamento: o
 // apagar parou entre os itens, o Run esperou o Execute terminar (até signalWait) e o relatório parcial está em Report, para quem
-// chama imprimir depois que a tela fechou. TimedOut: o Execute não terminou no prazo e a TUI saiu sem relatório.
+// chama imprimir depois que a tela fechou. Unfinished: a TUI saiu com o Execute ainda em curso (sem relatório). TimedOut: isso
+// aconteceu porque o prazo estourou.
 type SignalError struct {
-	Signal   os.Signal
-	Report   string
-	TimedOut bool
+	Signal     os.Signal
+	Report     string
+	TimedOut   bool
+	Unfinished bool
 }
 
-// Error só fala em relatório quando ele existe (Report não vazio): sem ele, manda reler os discos.
+// Error só diz o que aconteceu: fala em relatório quando ele existe e foi impresso (SIGHUP não imprime: o terminal se foi) e só
+// afirma que o apagar parou entre os itens quando há relatório que prove.
 func (e *SignalError) Error() string {
+	head := fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: ", e.Signal)
+	const reread = "leia os discos de novo para ver o que ficou"
 	switch {
 	case e.TimedOut:
-		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar não terminou em %v; leia os discos de novo para ver o que ficou", e.Signal, signalWait)
-	case e.Report == "":
-		return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; leia os discos de novo para ver o que ficou", e.Signal)
+		return head + fmt.Sprintf("o apagar não terminou em %v; %s", signalWait, reread)
+	case e.Unfinished:
+		return head + "saiu antes de o apagar terminar; leia os discos de novo"
+	case e.Report == "" || e.Signal == syscall.SIGHUP:
+		return head + reread
 	}
-	return fmt.Sprintf("encerrado por %v durante o apagar das lixeiras: o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou", e.Signal)
+	return head + "o apagar parou entre os itens; o relatório parcial mostra o que saiu e o que ficou"
 }
 
 // signalWait é o prazo que o Run espera o apagar terminar depois de um sinal (variável só para os testes).
@@ -110,7 +117,7 @@ func runBuilt(parent context.Context, o Options, popts []tea.ProgramOption, tabs
 		}
 		got.Store(&s)
 		p.Send(signalMsg{sig: s}) // sem apagar em curso a raiz sai como sempre; com ele, para entre os itens e espera
-		// Daqui até o prazo, qualquer outro sinal (INT, TERM, HUP, em qualquer mistura) é engolido: nunca se encerra o processo com a
+		// Daqui até o prazo, qualquer outro sinal (INT, TERM, HUP, em qualquer mistura) e o Ctrl+C digitado (Model.Update) são engolidos: nunca se encerra o processo com a
 		// TUI aberta (o terminal ficaria em alt-screen/raw). O prazo é a saída garantida e passa por aqui, que restaura a tela.
 		select {
 		case <-time.After(signalWait):
@@ -122,7 +129,8 @@ func runBuilt(parent context.Context, o Options, popts []tea.ProgramOption, tabs
 	_, err := p.Run()
 	cancel() // antes de voltar: as chamadas em andamento acordam e terminam
 	if m.SignalBusy() {
-		se := &SignalError{Report: m.FinalReport(), TimedOut: timedOut.Load()}
+		running := m.signalRunning() // o prazo pode estourar junto com o fim do apagar: aí vale o fim
+		se := &SignalError{Report: m.FinalReport(), TimedOut: running && timedOut.Load(), Unfinished: running}
 		if s, ok := got.Load().(*os.Signal); ok {
 			se.Signal = *s
 		}

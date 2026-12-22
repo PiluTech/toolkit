@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/PiluTech/toolkit/internal/cli"
 	toolexec "github.com/PiluTech/toolkit/internal/exec"
 	"github.com/PiluTech/toolkit/internal/lixeiras"
@@ -27,7 +29,8 @@ import (
 // Sinais no meio do apagar, com a aba da TUI num pty de verdade: INT (kill -INT, sinal e não tecla), TERM+TERM e INT+TERM. O Bubble
 // Tea trata SIGTERM como Quit e o main cancela o ctx em SIGINT: o Run voltava sem esperar o apagar, sem relatório. Agora o 1º sinal
 // cancela entre os itens, o Run espera o Execute terminar (até 10 s), RESTAURA a tela, imprime o relatório parcial e o processo sai
-// com código diferente de 0; o 2º sinal é engolido (nunca os.Exit com a tela aberta). Imagem de disco criada, anexada e desanexada pelo
+// com código diferente de 0; o 2º sinal e o Ctrl+C digitado são
+// engolidos (nunca os.Exit com a tela aberta). Cada passo espera o texto na tela, nunca um tempo fixo. Imagem de disco criada, anexada e desanexada pelo
 // próprio teste (uma por caso); ligado por TOOLKIT_REAL_VOLUME_TEST=1, fora do sandbox e pelo build-slot (docs/lixeiras.md).
 func TestTUISinaisDuranteOApagarNumPty(t *testing.T) {
 	if os.Getenv("TOOLKIT_SIGTERM_HELPER") == "1" {
@@ -44,6 +47,7 @@ func TestTUISinaisDuranteOApagarNumPty(t *testing.T) {
 		{"INT", []syscall.Signal{syscall.SIGINT}},
 		{"TERM+TERM", []syscall.Signal{syscall.SIGTERM, syscall.SIGTERM}},
 		{"INT+TERM", []syscall.Signal{syscall.SIGINT, syscall.SIGTERM}},
+		{"TERM+Ctrl+C", []syscall.Signal{syscall.SIGTERM, typedCtrlC}},
 	} {
 		t.Run(c.name, func(t *testing.T) { runSinaisNumPty(t, c.sigs) })
 	}
@@ -120,18 +124,31 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 			_ = cmd.Process.Kill()
 		}
 	})
-	send := func(s string, wait time.Duration) {
-		_, _ = in.Write([]byte(s))
-		time.Sleep(wait)
+	send := func(keys string) int { // devolve o ponto da saída a partir do qual a resposta a estas teclas aparece
+		from := len(out.String())
+		if _, err := in.Write([]byte(keys)); err != nil {
+			t.Fatal(err)
+		}
+		return from
 	}
-	time.Sleep(6 * time.Second) // a leitura dos discos
-	for i := 0; i < idx; i++ {
-		send("\x1b[B", 300*time.Millisecond) // seta para baixo
+	// espera o texto aparecer na saída depois de from (sem as sequências de controle). Textos de uma palavra só: o renderizador
+	// pode trocar espaço por movimento de cursor.
+	wait := func(from int, want string) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			if strings.Contains(ansi.Strip(out.String()[from:]), want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%q não apareceu na tela:\n%s", want, out.String())
+			}
+		}
 	}
-	send("\r", 3*time.Second) // abre o disco
-	send("r", 2*time.Second)  // plano das pastas marcadas
-	send("TKSIG", 500*time.Millisecond)
-	send("\r", 0) // confirma pelo nome: o apagar começa
+	wait(0, "TKSIG") // a lista de discos foi lida
+	// as teclas são tratadas em ordem; só o que lê o disco (abrir, plano) precisa ser esperado
+	wait(send(strings.Repeat("\x1b[B", idx)+"\r"), ".Trash-1003") // abre o disco
+	wait(send("r"), "desfazer")                                   // o plano das pastas marcadas, com a confirmação
+	send("TKSIG\r")                                               // confirma pelo nome: o apagar começa
 
 	var pid int
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -145,11 +162,14 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		t.Fatalf("o apagar não começou:\n%s", out.String())
 	}
 	for i, sg := range sigs {
-		if err := syscall.Kill(pid, sg); err != nil {
+		from := len(out.String())
+		if sg == typedCtrlC {
+			send("\x03")
+		} else if err := syscall.Kill(pid, sg); err != nil {
 			t.Fatal(err)
 		}
-		if i < len(sigs)-1 {
-			time.Sleep(300 * time.Millisecond) // o 2º cai durante a espera do Execute (cada Remove demora 900 ms)
+		if i == 0 && len(sigs) > 1 {
+			wait(from, "Encerrando") // o 1º foi tratado: o que vem agora cai durante a espera do Execute
 		}
 	}
 	select {
@@ -191,6 +211,9 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		t.Errorf("a sentinela mudou: %v", err)
 	}
 }
+
+// typedCtrlC marca, na lista de sinais de um caso, o Ctrl+C DIGITADO no terminal (não é sinal).
+const typedCtrlC = syscall.Signal(0)
 
 // helperTUISigterm roda a aba REAL (backend e sinais de produção) dentro do pty; só o Remove é lento, para o sinal cair no meio.
 func helperTUISigterm() {

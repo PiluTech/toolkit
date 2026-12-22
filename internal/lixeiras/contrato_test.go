@@ -299,6 +299,7 @@ func commandViolations(name string, n ast.Node, execNames map[string]bool) []str
 			return []string{name + ": LookPath de comando fora da lista fechada"}
 		}
 	case *ast.CompositeLit:
+		fillElidedTypes(x)
 		se, ok := x.Type.(*ast.SelectorExpr)
 		if !ok || se.Sel.Name != "Cmd" {
 			return nil
@@ -335,6 +336,39 @@ func commandViolations(name string, n ast.Node, execNames map[string]bool) []str
 		return out
 	}
 	return nil
+}
+
+// fillElidedTypes escreve, nos elementos de um literal de slice, array ou map, o tipo que o Go deixa omitir ([]exec.Cmd{{...}},
+// map[string]*exec.Cmd{"a": {...}}): o ast.Inspect visita o pai antes, então o filho já chega com tipo à checagem (e o aninhado
+// recebe o dele na visita seguinte).
+func fillElidedTypes(lit *ast.CompositeLit) {
+	var key, elt ast.Expr
+	switch t := lit.Type.(type) {
+	case *ast.ArrayType:
+		elt = t.Elt
+	case *ast.MapType:
+		key, elt = t.Key, t.Value
+	default:
+		return
+	}
+	fill := func(e, typ ast.Expr) {
+		c, ok := e.(*ast.CompositeLit)
+		if !ok || c.Type != nil || typ == nil {
+			return
+		}
+		if p, ptr := typ.(*ast.StarExpr); ptr {
+			typ = p.X
+		}
+		c.Type = typ
+	}
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			fill(kv.Key, key)
+			fill(kv.Value, elt)
+			continue
+		}
+		fill(e, elt)
+	}
 }
 
 // Nenhum arquivo do pacote (fora dos testes) escreve, apaga, renomeia, muda permissão, abre processo ou fala com a rede; só
@@ -424,6 +458,14 @@ func TestContratoAutoteste(t *testing.T) {
 		{"exec.Cmd posicional de ReadOnly", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{name}`, 1},
 		{"exec.Cmd com apelido posicional", "x.go", `package p; import e "github.com/PiluTech/toolkit/internal/exec"; var _ = e.Cmd{"/bin/rm"}`, 1},
 		{"exec.Cmd por nome de campo", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = exec.Cmd{Name: "/usr/sbin/diskutil", ReadOnly: true}`, 0},
+		{"tipo omitido em slice", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = []exec.Cmd{{Name: "/bin/rm"}}`, 1},
+		{"tipo omitido em array indexado", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = [...]exec.Cmd{0: {Name: name, Elevate: true}}`, 1},
+		{"tipo omitido em slice de ponteiro", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = []*exec.Cmd{{Name: "/bin/rm"}}`, 1},
+		{"tipo omitido em valor de map", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = map[string]exec.Cmd{"a": {Name: "/bin/rm"}}`, 1},
+		{"tipo omitido em chave de map", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = map[exec.Cmd]int{{Name: "/bin/rm"}: 1}`, 1},
+		{"tipo omitido aninhado", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = map[string][]exec.Cmd{"a": {{Name: "/bin/rm"}}}`, 1},
+		{"tipo omitido posicional", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = [][]exec.Cmd{{{"/bin/rm"}}}`, 1},
+		{"tipo omitido com comando da lista", "x.go", `package p; import "github.com/PiluTech/toolkit/internal/exec"; var _ = []exec.Cmd{{Name: "/usr/sbin/diskutil", ReadOnly: true}}`, 0},
 		{"leitura", "x.go", `package p; import "os"; func f() { os.Lstat("a") }`, 0},
 		{"syscall só de leitura", "x.go", `package p; import "syscall"; var _ syscall.Stat_t; var _ = syscall.EPERM; func f() { var st syscall.Statfs_t; syscall.Statfs("a", &st) }`, 0},
 		{"x/sys só de leitura", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.GetDiskFreeSpaceEx(nil, nil, nil, nil) }`, 0},
