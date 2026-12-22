@@ -114,14 +114,20 @@ func ResultText(r *Result, l diagfmt.Lang) string {
 	}
 	if r.Aborted != "" {
 		head := T("a identidade do volume falhou no meio; o resto não foi tocado", "the volume identity failed midway; the rest was not touched", "la identidad del volumen falló a mitad; el resto no se tocó")
+		if r.Gone {
+			head = T("o disco saiu; nada foi apagado", "the disk is gone; nothing was deleted", "el disco salió; no se borró nada")
+		}
 		if r.QueryFailed {
 			head = T("não consegui conferir o disco; o resto não foi tocado", "could not check the disk; the rest was not touched", "no pude comprobar el disco; el resto no se tocó")
 		}
 		fmt.Fprintf(&b, "  ! %s: %s\n", head, textsafe.Line(r.Aborted))
 	}
-	if r.Interrupted && r.BySystem {
+	switch {
+	case r.Interrupted && r.BySystem:
 		fmt.Fprintf(&b, "  ! %s\n", T("interrompido pelo sistema: o que consta acima é o parcial", "interrupted by the system: what is listed above is the partial result", "interrumpido por el sistema: lo anterior es el resultado parcial"))
-	} else if r.Interrupted {
+	case r.Interrupted && r.Untouched:
+		fmt.Fprintf(&b, "  ! %s\n", T("interrompido antes de apagar: nada foi apagado", "interrupted before deleting: nothing was deleted", "interrumpido antes de borrar: no se borró nada"))
+	case r.Interrupted:
 		fmt.Fprintf(&b, "  ! %s\n", T("interrompido (Ctrl+C): o que consta acima é o parcial", "interrupted (Ctrl+C): what is listed above is the partial result", "interrumpido (Ctrl+C): lo anterior es el resultado parcial"))
 	}
 	fmt.Fprintf(&b, "  %s: %d %s · %s (%s)\n", T("Saíram", "Removed", "Borrados"), r.RemovedItems, T("itens", "items", "elementos"),
@@ -160,6 +166,8 @@ func statusText(it ItemResult, l diagfmt.Lang) string {
 		return T("recusado pelo portão de segurança", "refused by the safety gate", "rechazado por el control de seguridad") + detail(it.Detail)
 	case LeftQuery:
 		return T("não consegui conferir o disco: nada apagado", "could not check the disk: nothing deleted", "no pude comprobar el disco: no se borró nada") + detail(it.Detail)
+	case LeftGone:
+		return T("o disco saiu: nada apagado", "the disk is gone: nothing deleted", "el disco salió: no se borró nada") + detail(it.Detail)
 	case LeftIdentity:
 		return T("a identidade do volume não confere: nada apagado", "the volume identity does not match: nothing deleted", "la identidad del volumen no coincide: no se borró nada") + detail(it.Detail)
 	case LeftChanged:

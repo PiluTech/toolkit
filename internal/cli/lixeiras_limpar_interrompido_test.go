@@ -51,3 +51,18 @@ func TestLixResultadoComConsultaQueFalhou(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+func TestLimparDiscoQueSaiuNaPreparacao(t *testing.T) {
+	for lang, want := range map[string]string{"pt": "o disco saiu: nada foi apagado", "en": "the disk is gone: nothing was deleted", "es": "el disco salió: no se borró nada"} {
+		deps, fp, _ := limparSetup(t, lang, false, "")
+		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+			return nil, fmt.Errorf("x: %w", lixeiras.ErrGone)
+		}
+		var out, errb strings.Builder
+		root := NewRootCmdWith(&out, &errb, deps)
+		root.SetArgs([]string{"lixeiras", "limpar", "--no-update-check", "--volume", "/Volumes/SSD", "--sim"})
+		if err := root.Execute(); err == nil || !strings.Contains(errb.String(), want) || fp.executed != 0 {
+			t.Errorf("%s: err=%v stderr=%q", lang, err, errb.String())
+		}
+	}
+}

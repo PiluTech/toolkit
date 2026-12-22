@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/PiluTech/toolkit/internal/lixeiras"
@@ -45,5 +46,19 @@ func TestLixBackendExecuteConsultaQueFalhaOuEstouraOPrazo(t *testing.T) {
 		if !errors.Is(err, tui.ErrLixQuery) || errors.Is(err, tui.ErrLixGone) {
 			t.Errorf("%v: %v", prepErr, err)
 		}
+	}
+}
+
+func TestLixBackendResultadoDiscoQueSaiuEInterrompidoAntes(t *testing.T) {
+	deps, _, _ := lixTUIDeps(t, "")
+	be := &lixBackend{deps: deps, lang: deps.diagLang()}
+	item := []lixeiras.ItemResult{{Name: "a", Status: lixeiras.StatusSkipped, Reason: lixeiras.LeftGone}}
+	r := be.result(&lixeiras.Result{Aborted: "x", Gone: true, Untouched: true, Items: item})
+	if r.Kind != tui.ResultError || r.Title != "O disco saiu" || !strings.Contains(strings.Join(r.Lines, "\n"), "Nada foi apagado") || strings.Contains(strings.Join(r.Lines, "\n"), "identidade") {
+		t.Errorf("saiu: %+v", r)
+	}
+	r = be.result(&lixeiras.Result{Interrupted: true, Untouched: true, Items: item})
+	if r.Kind != tui.ResultInfo || r.Title != "Interrompido antes de apagar: nada foi apagado" || strings.Contains(strings.Join(r.Lines, "\n"), "parcial") {
+		t.Errorf("interrompido: %+v", r)
 	}
 }

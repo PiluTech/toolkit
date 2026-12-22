@@ -99,9 +99,10 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	}
 
 	marker := filepath.Join(dir, "marker")
+	raw := filepath.Join(dir, "raw.log") // a saída crua de cada consulta do helper
 	cmd := exec.CommandContext(context.Background(), "/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c",
 		"stty cols 120 rows 40; exec "+shellQuote(os.Args[0])+" -test.run='^TestTUISinaisDuranteOApagarNumPty$'")
-	cmd.Env = append(os.Environ(), "TOOLKIT_SIGTERM_HELPER=1", "TK_MOUNT="+mount, "TK_MARKER="+marker, "TOOLKIT_LANG=pt", "TERM=xterm-256color", "NO_COLOR=1")
+	cmd.Env = append(os.Environ(), "TOOLKIT_SIGTERM_HELPER=1", "TK_MOUNT="+mount, "TK_MARKER="+marker, "TK_RAW="+raw, "TOOLKIT_LANG=pt", "TERM=xterm-256color", "NO_COLOR=1")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +111,16 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	// falhou: guarda FORA do t.TempDir a tela inteira, a lista de discos que o teste usou e outra lida na hora
 	t.Cleanup(func() {
+		log, _ := os.ReadFile(raw)
+		// também quando passa: avisa se alguma reconsulta veio sem o volume (a nova tentativa disparou)
+		if n := listsWithout(string(log), mount); n > 0 {
+			t.Logf("%d de %d respostas de diskutil list sem o ponto de montagem do teste", n, strings.Count(string(log), rawList))
+			if f, err := os.CreateTemp(os.Getenv("TOOLKIT_SIG_DUMP"), "tui-sinais-raw-*.log"); err == nil {
+				_, _ = f.Write(log)
+				_ = f.Close()
+				t.Logf("saída crua em %s", f.Name())
+			}
+		}
 		if !t.Failed() {
 			return
 		}
@@ -127,6 +138,7 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		defer func() { _ = f.Close() }()
 		now := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), "", lixeiras.Limits{})
 		_, _ = fmt.Fprintf(f, "caso=%s mount=%q\n\n== lista do teste\n%s\n== lista na hora da falha\n%s\n== tela sem ANSI\n%s\n\n== saída bruta\n%q\n", t.Name(), mount, list(rep), list(now), ansi.Strip(out.String()), out.String())
+		_, _ = fmt.Fprintf(f, "\n== saída crua das consultas do helper\n%s\n", log)
 		t.Logf("diagnóstico em %s", f.Name())
 	})
 	if err := cmd.Start(); err != nil {
@@ -236,7 +248,7 @@ func helperTUISigterm() {
 		Collect: func(ctx context.Context, goos string, d lixeiras.Deps, _ string, lim lixeiras.Limits) *lixeiras.Report {
 			return lixeiras.Collect(ctx, goos, d, os.Getenv("TK_MOUNT"), lim)
 		},
-		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
+		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: recRunner{toolexec.OSRunner{}, os.Getenv("TK_RAW")}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
 	}}
 	// como o main: o ctx é cancelado pelo SIGINT (o caso que o Run precisa tratar como o SIGTERM)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -251,6 +263,33 @@ func helperTUISigterm() {
 		os.Exit(3)
 	}
 	os.Exit(0)
+}
+
+const rawList = "### list -plist external"
+
+// recRunner anexa a um arquivo, na hora (o helper sai por os.Exit), o que cada comando de leitura devolveu.
+type recRunner struct {
+	toolexec.Runner
+	path string
+}
+
+func (r recRunner) Run(ctx context.Context, c toolexec.Cmd) (toolexec.Result, error) {
+	res, err := r.Runner.Run(ctx, c)
+	if f, ferr := os.OpenFile(r.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); ferr == nil {
+		_, _ = fmt.Fprintf(f, "### %s\n# %s exit=%d err=%v\n# stderr: %q\n%s\n", strings.Join(c.Args, " "), time.Now().Format("15:04:05.000"), res.ExitCode, err, res.Stderr, res.Stdout)
+		_ = f.Close()
+	}
+	return res, err
+}
+
+// listsWithout conta as respostas do diskutil list que não trazem o ponto de montagem.
+func listsWithout(log, mount string) (n int) {
+	for _, block := range strings.Split(log, "\n### ") {
+		if strings.HasPrefix(strings.TrimPrefix(block, "### ")+" ", strings.TrimPrefix(rawList, "### ")) && !strings.Contains(block, mount) {
+			n++
+		}
+	}
+	return n
 }
 
 type syncBuf struct {

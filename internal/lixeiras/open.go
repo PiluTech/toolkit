@@ -19,6 +19,8 @@ var (
 	ErrIdentity     = errors.New("o ponto de montagem não é o dispositivo anunciado")
 	// ErrQuery: o sistema não respondeu a consulta. Não é o mesmo que o disco ter saído nem mudado.
 	ErrQuery = errors.New("não foi possível consultar o disco")
+	// ErrGone: o volume não está na reconsulta (ausente ou sem ponto de montagem). É também ErrIdentity.
+	ErrGone = fmt.Errorf("%w: o volume não aparece mais na reconsulta", ErrIdentity)
 )
 
 // OpenVolume abre a raiz do volume como os.Root e confere a IDENTIDADE no próprio descritor aberto (não no caminho): a raiz
@@ -55,36 +57,58 @@ func OpenVolume(ctx context.Context, goos string, d Deps, v Volume) (*os.Root, e
 		_ = root.Close()
 		return nil, err
 	}
-	if err := d.confirmIdentity(ctx, goos, v); err != nil {
+	if err := d.reconfirm(ctx, goos, v, true, func() error { return checkIdentity(root, v) }); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
 	return root, nil
 }
 
-// queryPause é a espera antes da única nova tentativa de uma consulta que falhou.
-const queryPause = 300 * time.Millisecond
+// queryPause e gonePause são a espera antes da ÚNICA nova tentativa: de uma consulta que falhou ou de um volume que não veio
+// na reconsulta (o diskutil já omitiu, por um instante, um volume que estava montado).
+const (
+	queryPause = 300 * time.Millisecond
+	gonePause  = 800 * time.Millisecond
+)
 
-// confirmIdentity reconsulta o sistema com a raiz já aberta e exige que o volume daquele ponto de montagem seja o mesmo da
+// confirmIdentity é reconfirm antes de qualquer apagar: o volume ausente ganha uma nova consulta.
+func (d Deps) confirmIdentity(ctx context.Context, goos string, v Volume) error {
+	return d.reconfirm(ctx, goos, v, true, nil)
+}
+
+// reconfirm reconsulta o sistema com a raiz já aberta e exige que o volume daquele ponto de montagem seja o mesmo da
 // listagem: mesmo nó, mesmo dispositivo e o MESMO UUID, não vazio. O st_dev e o nó sozinhos não bastam: um volume trocado
 // no mesmo ponto de montagem (mesmo nó, outro UUID) passa por eles. Sem UUID = recusado, e não conseguir reconsultar também.
 //
-// Três recusas diferentes: ctx cancelado (o erro do ctx), consulta que falhou (ErrQuery, com UMA nova tentativa, que refaz a
-// comparação inteira) e volume que não é o mesmo (ErrIdentity, sem nova tentativa).
-func (d Deps) confirmIdentity(ctx context.Context, goos string, v Volume) error {
+// Recusas: ctx cancelado (o erro do ctx), consulta que falhou (ErrQuery), volume ausente ou desmontado (ErrGone) e volume que
+// não é o mesmo (ErrIdentity, sem nova tentativa). ErrQuery sempre, e ErrGone só com retryGone (nada apagado ainda), ganham
+// UMA nova tentativa, uma só no total, que refaz a comparação inteira; se ela passar, check (o descritor aberto) roda de novo.
+func (d Deps) reconfirm(ctx context.Context, goos string, v Volume, retryGone bool, check func() error) error {
 	if !validUUID(v.UUID) {
 		return fmt.Errorf("%w: o volume não tem UUID", ErrIdentity)
 	}
 	err := d.compareIdentity(ctx, goos, v)
-	if errors.Is(err, ErrQuery) {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("conferência interrompida: %w", ctx.Err())
-		case <-time.After(queryPause):
-		}
-		err = d.compareIdentity(ctx, goos, v)
+	var pause time.Duration
+	switch {
+	case errors.Is(err, ErrQuery):
+		pause = queryPause
+	case retryGone && errors.Is(err, ErrGone):
+		pause = gonePause
+	default:
+		return err
 	}
-	return err
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("conferência interrompida: %w", ctx.Err())
+	case <-time.After(pause):
+	}
+	if err = d.compareIdentity(ctx, goos, v); err != nil || check == nil {
+		return err
+	}
+	if cerr := check(); cerr != nil {
+		return fmt.Errorf("%w: %w", ErrIdentity, cerr)
+	}
+	return nil
 }
 
 func (d Deps) compareIdentity(ctx context.Context, goos string, v Volume) error {
@@ -109,9 +133,19 @@ func (d Deps) compareIdentity(ctx context.Context, goos string, v Volume) error 
 			continue
 		}
 		if !n.Eligible || !validUUID(n.UUID) || !strings.EqualFold(n.UUID, v.UUID) || n.Dev != v.Dev || !strings.EqualFold(n.Serial, v.Serial) {
-			return fmt.Errorf("%w: o volume mudou desde a listagem", ErrIdentity)
+			return errVolumeChanged()
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: o volume não aparece mais na reconsulta", ErrIdentity)
+	// sem o par exato: outra coisa no ponto de montagem, o mesmo volume em outro ponto ou outro volume no mesmo nó é mudança;
+	// só o resto é ausência
+	for _, n := range now {
+		sameNode := v.Device != "" && n.Device == v.Device
+		if (n.Mount == v.Mount && !sameNode) || (sameNode && (n.Mount != "" || (validUUID(n.UUID) && !strings.EqualFold(n.UUID, v.UUID)))) {
+			return errVolumeChanged()
+		}
+	}
+	return ErrGone
 }
+
+func errVolumeChanged() error { return fmt.Errorf("%w: o volume mudou desde a listagem", ErrIdentity) }

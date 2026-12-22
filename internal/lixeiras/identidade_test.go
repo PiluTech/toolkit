@@ -83,7 +83,7 @@ func TestConfirmIdentityConsultaQueFalhaNaoEDiscoQueSaiu(t *testing.T) {
 		{"list falha", []exectest.Reply{root}, []exectest.Reply{fail}, []exectest.Reply{ok}, ErrQuery, macListExt, 2},
 		{"info do sistema falha", []exectest.Reply{fail}, []exectest.Reply{list}, []exectest.Reply{ok}, ErrQuery, macInfoRoot, 2},
 		{"outro volume: sem nova tentativa", []exectest.Reply{root}, []exectest.Reply{list}, []exectest.Reply{other}, ErrIdentity, macInfoPart, 1},
-		{"sumiu: sem nova tentativa", []exectest.Reply{root}, []exectest.Reply{exectest.Exit(0, plistXML(macList()))}, []exectest.Reply{ok}, ErrIdentity, macListExt, 1},
+		{"sumiu: uma nova tentativa", []exectest.Reply{root}, []exectest.Reply{exectest.Exit(0, plistXML(macList()))}, []exectest.Reply{ok}, ErrGone, macListExt, 2},
 	}
 	for _, c := range cases {
 		f := exectest.New(t)

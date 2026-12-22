@@ -88,12 +88,17 @@ número de série e o **mesmo UUID, não vazio** (e não só zeros). Se a recons
 sozinho não basta). FAT/exFAT usam o que o sistema dá como UUID (o `diskutil` dá um, o `lsblk` dá o serial `XXXX-XXXX`); sem nenhum, o
 volume só aparece na lista de recusados. O PR 2 repete essa conferência entre o plano e a execução.
 
-**Três recusas diferentes, três mensagens** (todas sem apagar nada; a conferência de identidade é a mesma):
+**Recusas diferentes, mensagens diferentes** (a conferência de identidade é a mesma):
 - **Cancelado** (Ctrl+C ou sinal durante a preparação): "Interrompido antes de apagar: nada foi apagado".
 - **A consulta ao sistema falhou** (`diskutil`, `lsblk`, `mountinfo`, PowerShell ou `Get-Volume` sem resposta; prazo estourado):
   "Não consegui conferir o disco agora. Nada foi apagado; tente de novo". A consulta ganha **uma** nova tentativa curta.
   Se falhar no meio do apagar, o volume inteiro para (`consulta`).
-- **O volume sumiu ou não é o mesmo** (`identidade`): "O disco saiu", sem nova tentativa.
+- **O volume não é o mesmo** (`identidade`): outro volume ou outro nó no mesmo ponto de montagem, o mesmo volume em outro ponto, ou
+  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa.
+- **O volume não veio na reconsulta** (ausente ou sem ponto de montagem, sem erro): o `diskutil` já omitiu por um instante um volume
+  montado. **Antes do primeiro `Remove`** há **uma** nova consulta depois de 800 ms (cancelável); se ele voltar, toda a conferência roda
+  de novo sobre o resultado novo, inclusive a do descritor aberto; se continuar ausente, "O disco saiu" (`saiu`). Depois do primeiro
+  `Remove` não há nova tentativa: o volume inteiro para (`identidade`). A nova tentativa é uma só, somando a da consulta que falhou.
 
 Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre.
 Como a leitura também abre o volume pela mesma conferência, nessa máquina os discos externos aparecem recusados: nada é listado
@@ -235,7 +240,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
-   mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
+   mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
    sistema (`%SystemDrive%`, padrão `C:`) são recusados pelo próprio caminho; volume do
    sistema, interno, rede, imagem, EFI/Recovery, não montado, sem UUID, truncado, incompleto, somente leitura ou NTFS no macOS chegam a

@@ -288,6 +288,12 @@ func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 		out.Kind = tui.ResultError
 		out.Title = T("Nada foi apagado", "Nothing was deleted", "No se borró nada")
 	}
+	if r.Interrupted && r.Untouched && !r.BySystem {
+		out.Kind = tui.ResultInfo
+		out.Title = T("Interrompido antes de apagar: nada foi apagado", "Interrupted before deleting: nothing was deleted", "Interrumpido antes de borrar: no se borró nada")
+		out.Lines = []string{T("Relatório inteiro na tela (Esc volta).", "Full report on screen (Esc goes back).", "Informe completo en pantalla (Esc vuelve).")}
+		return out
+	}
 	if r.Interrupted {
 		out.Kind = tui.ResultPartial
 		if r.BySystem {
@@ -301,6 +307,12 @@ func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 			diagfmt.Bytes(r.FreeBefore, false, l), diagfmt.Bytes(r.FreeAfter, false, l)))
 	} else {
 		out.Lines = append(out.Lines, T("Não deu para medir o espaço livre: nada se afirma sobre o espaço liberado.", "Could not measure free space: nothing is claimed about the space freed.", "No se pudo medir el espacio libre: no se afirma nada sobre el espacio liberado."))
+	}
+	if r.Gone {
+		out.Kind = tui.ResultError
+		out.Title = T("O disco saiu", "The disk is gone", "El disco salió")
+		out.Lines = []string{T("Nada foi apagado. Confira o disco e leia de novo (c).", "Nothing was deleted. Check the disk and read again (c).", "No se borró nada. Compruebe el disco y lea de nuevo (c).")}
+		return out
 	}
 	if r.Aborted != "" {
 		out.Kind = tui.ResultError
