@@ -191,7 +191,7 @@ func openTUI(cmd *cobra.Command, deps Deps, rd RecipeDeps, notifier *updateNotif
 func ReportSignalExit(w io.Writer, err error) error {
 	var se *tui.SignalError
 	if errors.As(err, &se) && se.Report != "" && se.Signal != syscall.SIGHUP {
-		fmt.Fprint(w, se.Report)
+		_, _ = fmt.Fprint(w, se.Report)
 	}
 	return err
 }

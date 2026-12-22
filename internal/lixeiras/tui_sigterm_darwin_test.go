@@ -171,7 +171,7 @@ func helperTUISigterm() {
 		tui.AreaDef{Key: "maquina", Title: "Máquina", Short: "Máq", Tabs: []tui.Tab{tab}})
 	err = cli.ReportSignalExit(os.Stdout, err)
 	if err != nil {
-		fmt.Fprintln(os.Stdout, err)
+		_, _ = fmt.Fprintln(os.Stdout, err)
 		os.Exit(3)
 	}
 	os.Exit(0)
