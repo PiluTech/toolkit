@@ -164,7 +164,7 @@ func (b *lixBackend) plan(p *lixPlanned, cands []lixeiras.Volume) tui.LixPlan {
 	}
 	token, ok := lixeiras.ConfirmToken(p.vol, cands)
 	out := tui.LixPlan{Text: textsafe.Multiline(lixeiras.PlanText(p.vol, p.shown, b.lang)), Entries: len(p.shown), Items: items, Bytes: uint64(max(bytes, 0)),
-		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok}
+		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok, Warn: lixeiras.UntestedNote(b.deps.GOOS, b.lang)}
 	out.ID = b.store(p)
 	return out
 }

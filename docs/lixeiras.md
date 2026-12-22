@@ -114,6 +114,10 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 
 ## Limites honestos (aparecem como nota no resultado)
 
+- **Apagar só foi provado em disco de verdade no macOS** (imagens virtuais criadas e desanexadas pelo teste). Em **Windows e Linux** a aba e
+  `toolkit lixeiras limpar` (inclusive `--dry-run`) mostram, ANTES do plano e da confirmação, "ainda não testado neste sistema em disco de
+  verdade" (pt/en/es; `lixeiras.UntestedNote`, `LixPlan.Warn` no `Confirm.Warn`). Listar não avisa. A lista A VERIFICAR em VM continua valendo.
+
 - **NTFS no macOS é só leitura** (sem driver de terceiros): as pastas aparecem, mas não são apagáveis ali. O toolkit não instala driver nem
   contorna. Apague pelo Windows ou pelo Linux.
 - **Volume montado somente leitura:** mostra, nunca marca como apagável.

@@ -650,3 +650,14 @@ func waitExec(t *testing.T, be *fakeLix) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// O aviso do plano (apagar ainda não testado neste sistema) aparece na confirmação, antes dos botões.
+func TestLixConfirmacaoMostraOAvisoDoPlano(t *testing.T) {
+	be := &fakeLix{info: lixSample(), plan: lixPlanSample()}
+	be.plan.Warn = "Atenção: o apagar ainda não foi testado neste sistema em disco de verdade."
+	tab := openSSD(t, be, diagfmt.PT)
+	lkeys(tab, "r")
+	if v := lview(tab, 110, 34); !strings.Contains(v, "ainda não foi testado neste sistema em disco de verdade") {
+		t.Errorf("a confirmação sem o aviso:\n%s", v)
+	}
+}

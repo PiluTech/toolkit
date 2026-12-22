@@ -127,7 +127,8 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
 `toolkit lixeiras` (e a aba "Lixeiras de discos externos" da TUI, em Máquina) acha as lixeiras e os restos de sistema que Windows e macOS
 deixam na raiz de um SSD externo, pendrive ou cartão (`$RECYCLE.BIN`, `.Trashes`, `.Trash-1000`, `.DS_Store`…) e mostra quanto ocupam. Para
 apagar (`toolkit lixeiras limpar` ou a aba) você vê o plano e **digita o nome do disco**. **Apagar é permanente: não vai para outra lixeira e não
-há como desfazer.**
+há como desfazer.** Listar funciona nos três sistemas; **apagar só foi provado em disco de verdade no macOS**: em Windows e Linux a
+aba e `lixeiras limpar` avisam "ainda não testado neste sistema em disco de verdade" antes da confirmação.
 
 ## O que o toolkit não faz
 

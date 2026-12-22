@@ -72,6 +72,7 @@ type LixPlan struct {
 	Volume  string // nome do disco, para o título
 	Token   string
 	TokenOK bool
+	Warn    string // aviso mostrado na confirmação, antes dos botões (apagar ainda não testado neste sistema)
 }
 
 // LixResult é o que o apagar fez, já resumido.
@@ -440,6 +441,7 @@ func (t *LixTab) buildConfirm() *Confirm {
 	c.Title = t.tr("Apagar de vez as pastas marcadas?", "Delete the marked folders for good?", "¿Borrar definitivamente las carpetas marcadas?")
 	c.Summary = fmt.Sprintf(t.tr("%s: %d pasta(s), %d itens, %s. Não há como desfazer.", "%s: %d folder(s), %d items, %s. There is no undo.", "%s: %d carpeta(s), %d elementos, %s. No hay forma de deshacer."),
 		textsafe.Line(p.Volume), p.Entries, p.Items, diagfmt.Bytes(p.Bytes, false, t.lang))
+	c.Warn = textsafe.Line(p.Warn)
 	c.Text = p.Text
 	return c
 }

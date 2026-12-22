@@ -203,6 +203,9 @@ func includeMsg(e *lixeiras.IncludeError, l diagfmt.Lang) string {
 // limparVolume mostra, confirma e apaga UM volume.
 func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Reader, deps Deps, f limparFlags, lang diagfmt.Lang, v lixeiras.Volume, cands []lixeiras.Volume, incl map[string]bool, shown []lixeiras.Entry, vo *limparVolumeOut) error {
 	T := func(pt, en, es string) string { return diagfmt.T(lang, pt, en, es) }
+	if n := lixeiras.UntestedNote(deps.GOOS, lang); n != "" {
+		_, _ = fmt.Fprintf(planOut, "\n! %s\n", n) // antes do plano e da confirmação
+	}
 	_, _ = fmt.Fprint(planOut, textsafe.Multiline(lixeiras.PlanText(v, shown, lang)))
 	if f.dryRun {
 		_, _ = fmt.Fprintln(planOut, T("\n--dry-run: nada foi apagado.", "\n--dry-run: nothing was deleted.", "\n--dry-run: no se borró nada."))

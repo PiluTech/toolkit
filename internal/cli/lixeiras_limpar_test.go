@@ -383,3 +383,40 @@ func TestLixeirasAjudaNosTresIdiomasEVisivel(t *testing.T) {
 		t.Errorf("`toolkit --help` não lista lixeiras:\n%s", out.String())
 	}
 }
+
+// Em Windows e Linux o apagar ainda não foi provado em disco de verdade: o aviso vem ANTES da confirmação (e do plano), em qualquer
+// idioma. No macOS não há aviso. Listar nunca avisa.
+func TestLimparAvisaQueNaoFoiTestadoForaDoMac(t *testing.T) {
+	for _, goos := range []string{"linux", "windows"} {
+		deps, fp, _ := limparSetup(t, "", true, "outro nome\n")
+		deps.GOOS = goos
+		out, errOut, err := runLimparCmd(t, deps)
+		all := out + errOut
+		if err != nil || fp.executed != 0 || !strings.Contains(all, "ainda não testado neste sistema em disco de verdade") {
+			t.Errorf("%s: err=%v executed=%d\n%s", goos, err, fp.executed, all)
+		}
+	}
+	deps, _, _ := limparSetup(t, "", false, "")
+	out, errOut, err := runLimparCmd(t, deps, "--dry-run")
+	if err != nil || strings.Contains(out+errOut, "ainda não testado") {
+		t.Errorf("darwin não avisa: err=%v\n%s%s", err, out, errOut)
+	}
+	deps, _, _ = limparSetup(t, "en", false, "")
+	deps.GOOS = "linux"
+	out, errOut, _ = runLimparCmd(t, deps, "--dry-run")
+	if !strings.Contains(out+errOut, "not yet tested on this system on a real disk") {
+		t.Errorf("em inglês:\n%s%s", out, errOut)
+	}
+}
+
+func TestLixBackendPlanAvisaQueNaoFoiTestadoForaDoMac(t *testing.T) {
+	for goos, want := range map[string]bool{"darwin": false, "linux": true, "windows": true} {
+		deps, _, _ := lixTUIDeps(t, "")
+		deps.GOOS = goos
+		be := &lixBackend{deps: deps, lang: deps.diagLang()}
+		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
+		if got := strings.Contains(p.Warn, "ainda não testado neste sistema em disco de verdade"); got != want {
+			t.Errorf("%s: aviso=%v (%q), esperado %v", goos, got, p.Warn, want)
+		}
+	}
+}
