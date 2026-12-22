@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"syscall"
@@ -113,6 +114,8 @@ func gate(format string, a ...any) error {
 // não montado, sem UUID, somente leitura e NTFS no macOS nunca passam, seja qual for o estado da lista.
 func volumeGate(goos string, v Volume) error {
 	switch {
+	case isSystemRootMount(goos, v.Mount):
+		return gate("a raiz ou a unidade do sistema nunca é apagada")
 	case v.Refusal != RefNone:
 		return gate("volume recusado (%s)", v.Refusal)
 	case !v.Eligible || !v.Mounted || v.Mount == "":
@@ -129,6 +132,20 @@ func volumeGate(goos string, v Volume) error {
 		return gate("sem número de série do volume")
 	}
 	return nil
+}
+
+// isSystemRootMount: "/" (qualquer forma: "//", "/.") e, no Windows, a unidade do sistema (%SystemDrive%, padrão C:). É verificado
+// pelo ponto de montagem em si, além da recusa que a listagem já faz: o portão não confia em Refusal nem em Eligible.
+func isSystemRootMount(goos, mount string) bool {
+	m := strings.TrimSpace(mount)
+	if goos == "windows" {
+		drive := strings.ToUpper(strings.TrimSpace(os.Getenv("SystemDrive")))
+		if drive == "" {
+			drive = "C:"
+		}
+		return strings.EqualFold(strings.TrimRight(m, `\/`), strings.TrimRight(drive, `\/`))
+	}
+	return m != "" && path.Clean(m) == "/"
 }
 
 // entryGate: a entrada é da lista fechada e apagável, lida por inteiro, sem outro ponto de montagem dentro.
@@ -568,7 +585,6 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
-	steps       int
 }
 
 func (t *tally) addLeft(rel, code string, err error) {
@@ -612,7 +628,7 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		t.addLeft(rel+".", leftCode(err), err)
 	}
 	for _, n := range names {
-		if t.steps++; t.steps%64 == 0 && t.ctx.Err() != nil {
+		if t.ctx.Err() != nil { // Ctrl+C é conferido a cada item
 			t.interrupted = true
 		}
 		if t.interrupted {

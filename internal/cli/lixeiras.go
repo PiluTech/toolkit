@@ -27,6 +27,8 @@ type LixDeps struct {
 	Collect func(ctx context.Context, goos string, d lixeiras.Deps, onlyMount string, lim lixeiras.Limits) *lixeiras.Report
 	Limits  lixeiras.Limits
 	Now     func() time.Time
+	// Signals dá o contexto do apagar (nil = os sinais do processo: o primeiro Ctrl+C/SIGTERM/SIGHUP cancela, o segundo encerra).
+	Signals func(parent context.Context) (context.Context, func())
 	// Prepare abre o volume e lê o plano de novo (nil = lixeiras.Prepare). Os testes da CLI injetam um falso: o apagar de
 	// verdade só roda sobre volumes que o próprio teste criou.
 	Prepare func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, include map[string]bool) (LixPrepared, error)
@@ -42,6 +44,13 @@ type LixPrepared interface {
 
 // lixeirasTimeout é o prazo da leitura (CLI e, no PR 3, a TUI).
 const lixeirasTimeout = 5 * time.Minute
+
+func (d Deps) lixSignals(parent context.Context) (context.Context, func()) {
+	if d.Lixeiras.Signals != nil {
+		return d.Lixeiras.Signals(parent)
+	}
+	return notifyLixSignals(parent)
+}
 
 func (d Deps) lixeirasCollect(ctx context.Context, onlyMount string) *lixeiras.Report {
 	ld := d.Lixeiras.Deps
@@ -65,19 +74,19 @@ type lixeirasFlags struct {
 
 func newLixeirasCmd(deps Deps) *cobra.Command {
 	var f lixeirasFlags
+	h := lixHelpFor(diagfmt.LangFromEnv(deps.UpdateCheck.env))
 	c := &cobra.Command{
-		Use:    lixeirasCommand,
-		Hidden: true, // fica fora do --help até o PR 3 (aba da TUI): só sai release com apagar e TUI prontos
-		Short:  msg.LixeirasShort,
-		Long:   msg.LixeirasLong,
-		Args:   cobra.NoArgs,
+		Use:   lixeirasCommand,
+		Short: h.short,
+		Long:  h.long,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runLixeiras(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), deps, f)
 		},
 	}
 	c.AddCommand(newLimparCmd(deps))
-	c.Flags().BoolVar(&f.json, "json", false, msg.FlagLixeirasJSON)
-	c.Flags().StringVar(&f.volume, "volume", "", msg.FlagLixeirasVolume)
+	c.Flags().BoolVar(&f.json, "json", false, h.flagJSON)
+	c.Flags().StringVar(&f.volume, "volume", "", h.flagVolume)
 	return c
 }
 

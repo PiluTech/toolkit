@@ -178,7 +178,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   `.Trash` sem prova no conteúdo nunca entram. `--dry-run` mostra e não apaga.
 - **Confirmação:** digitada, com o **nome do volume como exibido**. Rótulo vazio, com caractere não imprimível ou repetido em outro
   candidato (`NO NAME`) não identifica o volume: vale o ponto de montagem. `--sim` substitui a digitação e **só junto de `--volume`**.
-  Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura.
+  Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura. Rótulo só de espaços (inclusive espaços Unicode)
+  também não identifica o volume. A confirmação e o resumo do plano dizem **"Não há como desfazer."** (pt/en/es).
 - **O plano vale por pouco tempo:** depois da confirmação o volume é aberto, a identidade provada e a raiz lida de novo. Se uma pasta foi
   trocada (identidade e `ModTime`: `SameFile` sozinho não percebe pasta recriada que herdou o inode) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
   novo (até 3 vezes). Com `--sim` não há a quem mostrar: **recusa com código ≠ 0**.
@@ -187,8 +188,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   bloqueada aparecem com o motivo (texto e `blocked` no `--json`). "Nada marcado para apagar" com código 0 só vale quando a leitura foi
   completa. Falha da listagem (`skipped`), lista incompleta ou qualquer recusa de um volume pedido por `--volume` saem com código ≠ 0.
 - **Saída:** código ≠ 0 se algo ficou, falhou, foi interrompido ou o plano mudou com `--sim`. Ctrl+C num volume mostra o parcial e **não
-  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: para entre
-  itens (e a cada 64 nomes dentro de uma pasta) e mostra o parcial.
+  pergunta pelo volume seguinte**. Ctrl+C só vale durante o apagar: o primeiro (ou SIGTERM, ou SIGHUP: os três iguais) para **a cada
+  item** e mostra o parcial; o **segundo encerra o processo na hora** (código 130).
 - **Relatório:** por pasta o que saiu, o que ficou e por quê (`permissao`, `outro-ponto`, `mudou`, `nao-vazia`, `profundidade`, `erro`,
   `interrompido`), os itens e bytes removidos (`removed_items` conta o que havia **dentro** da pasta, como o plano; `removed_bytes` é a
   soma dos tamanhos dos arquivos) e o espaço livre **medido** antes e depois (`free_before`/`free_after`, `measured`). Sem medida, nada se
@@ -217,7 +218,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`confirmIdentity`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
-   inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: volume do
+   inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
+   sistema (`%SystemDrive%`, padrão `C:`) são recusados pelo próprio caminho; volume do
    sistema, interno, rede, imagem, EFI/Recovery, não montado, sem UUID, truncado, incompleto, somente leitura ou NTFS no macOS chegam a
    **zero** chamadas de `Remove` (`TestVolumeRecusadoChegaAZeroRemocoes`, cada um por vez).
 3. **Link simbólico, junção e ponto de reanálise:** remove-se o próprio link, sem seguir. **Outro dispositivo dentro:** a leitura já marca a
@@ -228,7 +230,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    sem link), com a identidade amarrada: `.Trashes` e `<uid>` são pastas comuns no mesmo dispositivo, `<uid>` é do uid de quem roda, o
    descritor aberto é o arquivo que o `Lstat` viu, e depois de aberto os dois continuam os mesmos. O **item** passa a ser o conteúdo dela
    (`sub` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de outros
-   usuários, que o toolkit não vê nem apaga. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
+   usuários, que o toolkit não vê nem apaga. **Ao contrário**, o `.Trashes` **legível** (exFAT/FAT, sem o modo 1333 do Finder) é apagado
+   por inteiro, e isso inclui as pastas de outros usuários do Mac que usaram o disco: o plano diz isso. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
    **Linux:** só `.Trash-<uid>` do próprio uid vem marcada; a de outro usuário fica `outro-usuario` e não apagável. No macOS e no Windows,
    onde o dono não faz sentido para esse nome, vale a regra de antes.
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
@@ -239,10 +242,15 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
 
 ### Contrato (testado em `contrato_test.go`)
 
-Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `syscall.Unlink`, `Mount()`...), e
-dos imports `os/exec`, `net`, `net/http`, `os/signal`, `reflect`, `unsafe`. A **única** abertura: `Remove` do `*os.Root`, só em
-`apagar.go`, nunca `os.Remove`. `TestContratoAutoteste` roda o verificador sobre trechos violadores e confere que ele pega cada um. O
-Ctrl+C (`os/signal`) fica na CLI.
+Proibição **por nome de método, com qualquer receptor** (`sub.RemoveAll`, `parent.Chmod`, `os.Rename`, `Mount()`, `os.StartProcess`,
+`f.Write`/`WriteAt`/`WriteString`/`Pwrite`, `Exec`/`ForkExec`/`Syscall`...), e dos imports `os/exec`, `net`, `net/http`, `os/signal`,
+`reflect`, `unsafe`. **`syscall` e `golang.org/x/sys` (unix, windows) funcionam por lista PERMITIDA**, não por lista de nomes
+proibidos: qualquer nome desses pacotes fora da lista (tipos `Stat_t`/`Statfs_t`/`Errno`, constantes de erro `E*`, e só as chamadas de
+leitura que o pacote já usa: `Statfs`, `GetFileInformationByHandle`, `GetFinalPathNameByHandle`, `GetDiskFreeSpaceEx`...) é violação, com
+apelido de import ou não (import com ponto também é recusado). A **única** abertura: `Remove` do `*os.Root`, só em `apagar.go`, nunca
+`os.Remove`. `TestContratoAutoteste` roda o verificador sobre trechos violadores (`syscall.Write`, `Syscall`, `RawSyscall`,
+`unix.Mkdirat`/`Symlinkat`/`Utimes`/`Fchmodat`, `syscall.Exec`/`ForkExec`, `os.StartProcess`, `f.Write`...) e confere que ele pega cada
+um. O Ctrl+C (`os/signal`) fica na CLI.
 
 ### Testes do apagar
 

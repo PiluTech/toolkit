@@ -13,7 +13,7 @@ import (
 // de montagem. ok=false: nem o ponto de montagem é imprimível, e o apagar por confirmação digitada não pode ser feito.
 func ConfirmToken(v Volume, others []Volume) (token string, ok bool) {
 	label := v.Label
-	if label != "" && textsafe.Printable(label) == label && !strings.ContainsAny(label, "\t\r\n") {
+	if strings.TrimSpace(label) != "" && textsafe.Printable(label) == label && !strings.ContainsAny(label, "\t\r\n") {
 		dup := false
 		for _, o := range others {
 			if o.Mount != v.Mount && o.Label == label {
@@ -28,6 +28,19 @@ func ConfirmToken(v Volume, others []Volume) (token string, ok bool) {
 		return v.Mount, true
 	}
 	return "", false
+}
+
+// UndoWarning é a frase que a confirmação e o resumo repetem: apagar é definitivo.
+func UndoWarning(l diagfmt.Lang) string {
+	return diagfmt.T(l, "Não há como desfazer.", "There is no undo.", "No hay forma de deshacer.")
+}
+
+// trashesWholeNote avisa que o .Trashes legível (exFAT/FAT, sem o modo 1333 do Finder) é apagado por inteiro e que isso inclui
+// as pastas de outros usuários do Mac que usaram o disco.
+func trashesWholeNote(l diagfmt.Lang) string {
+	return diagfmt.T(l, "O .Trashes inteiro sai, e isso inclui as pastas de outros usuários do Mac que usaram este disco.",
+		"The whole .Trashes goes, and that includes the folders of other Mac users who used this disk.",
+		"Todo el .Trashes se borra, y eso incluye las carpetas de otros usuarios del Mac que usaron este disco.")
 }
 
 // PlanText mostra o que SERÁ apagado num volume: pasta, sistema de origem, itens e tamanho.
@@ -47,8 +60,9 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	fmt.Fprintf(&b, "  %s\n", T("Será apagado de vez (não vai para outra lixeira):", "Will be deleted for good (it does not go to another trash):", "Se borrará definitivamente (no va a otra papelera):"))
 	var n int
 	var bytes int64
-	other := false
+	other, trashesWhole := false, false
 	for _, e := range items {
+		trashesWhole = trashesWhole || (e.Pattern == ".Trashes" && e.Sub == "")
 		name := e.Name
 		extra := ""
 		if e.Sub != "" {
@@ -72,6 +86,10 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	if other {
 		fmt.Fprintf(&b, "  » %s\n", noteText(NoteTrashesOwn, l))
 	}
+	if trashesWhole {
+		fmt.Fprintf(&b, "  » %s\n", trashesWholeNote(l))
+	}
+	fmt.Fprintf(&b, "  ! %s\n", UndoWarning(l))
 	return b.String()
 }
 

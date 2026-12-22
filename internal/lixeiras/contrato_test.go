@@ -114,8 +114,9 @@ func TestContratoScriptWindows(t *testing.T) {
 // removeFile é o ÚNICO arquivo do pacote que pode chamar Remove (do *os.Root, nunca os.Remove nem RemoveAll).
 const removeFile = "apagar.go"
 
-// bannedMethods escreve, apaga, renomeia, muda permissão/atributo/dono ou cria. Vale para QUALQUER receptor (os, syscall,
-// unix, *os.Root, *os.File...): `sub.RemoveAll` ou `parent.Chmod` não passam só porque a variável tem outro nome.
+// bannedMethods escreve, apaga, renomeia, muda permissão/atributo/dono, cria, escreve em arquivo ou abre processo. Vale para
+// QUALQUER receptor (os, *os.Root, *os.File, sub, parent...): `sub.RemoveAll`, `parent.Chmod` ou `f.Write` não passam só porque
+// a variável tem outro nome.
 var bannedMethods = map[string]bool{
 	"RemoveAll": true, "Rename": true, "WriteFile": true, "Create": true, "CreateTemp": true, "Mkdir": true, "MkdirAll": true,
 	"MkdirTemp": true, "Chmod": true, "Chown": true, "Lchown": true, "Fchmod": true, "Fchown": true, "Chtimes": true, "Truncate": true,
@@ -123,9 +124,29 @@ var bannedMethods = map[string]bool{
 	"Chflags": true, "Setxattr": true, "Removexattr": true, "Mkfifo": true, "Mknod": true, "DeleteFile": true, "RemoveDirectory": true,
 	"MoveFile": true, "MoveFileEx": true, "SetFileAttributes": true, "SetFileTime": true, "SetEndOfFile": true,
 	"Unmount": true, "Mount": true, "Eject": true, "Remove": true,
+	// escrita em arquivo e processo (o pacote só lê; quem escreve em buffer usa append)
+	"Write": true, "WriteAt": true, "WriteString": true, "Pwrite": true, "Pwritev": true, "Writev": true, "ReadFrom": true,
+	"StartProcess": true, "Exec": true, "ForkExec": true, "Syscall": true, "Syscall6": true, "RawSyscall": true, "RawSyscall6": true,
 }
 
 var bannedImports = map[string]bool{"os/exec": true, "net/http": true, "net": true, "os/signal": true, "reflect": true, "unsafe": true, "plugin": true}
+
+var errnoName = regexp.MustCompile(`^E[A-Z0-9]+$`)
+
+// sysAllowed é a lista PERMITIDA dos pacotes de sistema (syscall e golang.org/x/sys): qualquer outro nome desses pacotes é
+// violação, não importa o que ele faça (a lista por nome proibido deixava passar syscall.Write, Mkdirat, Utimes...). Só tipos,
+// constantes de erro e as chamadas de leitura que o pacote já usa.
+var sysAllowed = map[string]map[string]bool{
+	"syscall": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Errno": true, "Win32FileAttributeData": true,
+		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
+	"golang.org/x/sys/unix": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Stat": true, "Lstat": true, "Fstat": true, "Errno": true},
+	"golang.org/x/sys/windows": {"Handle": true, "Errno": true, "GetFinalPathNameByHandle": true, "UTF16ToString": true,
+		"UTF16PtrFromString": true, "GetDiskFreeSpaceEx": true, "VOLUME_NAME_GUID": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
+}
+
+func sysNameOK(path, name string) bool {
+	return sysAllowed[path][name] || errnoName.MatchString(name)
+}
 
 // sourceViolations devolve o que um arquivo do pacote faz fora do contrato. Os campos `v.Mount` (não é chamada) são livres;
 // Mount() chamado é o mount(2) e fica proibido. `Remove` só em apagar.go e nunca com o receptor os/syscall/unix.
@@ -136,9 +157,22 @@ func sourceViolations(name, src string) []string {
 	if err != nil {
 		return []string{name + ": não compila: " + err.Error()}
 	}
+	sysNames := map[string]string{} // nome local do import -> caminho (syscall, x/sys)
 	for _, im := range f.Imports {
-		if p := strings.Trim(im.Path.Value, `"`); bannedImports[p] {
+		p := strings.Trim(im.Path.Value, `"`)
+		if bannedImports[p] {
 			out = append(out, name+" importa "+p)
+		}
+		if _, sys := sysAllowed[p]; sys {
+			local := p[strings.LastIndex(p, "/")+1:]
+			if im.Name != nil {
+				local = im.Name.Name
+			}
+			if local == "." {
+				out = append(out, name+": import com ponto de "+p+" esconde o que é chamado")
+				continue
+			}
+			sysNames[local] = p
 		}
 	}
 	calls := map[*ast.SelectorExpr]bool{}
@@ -152,7 +186,18 @@ func sourceViolations(name, src string) []string {
 	})
 	ast.Inspect(f, func(n ast.Node) bool {
 		se, ok := n.(*ast.SelectorExpr)
-		if !ok || !bannedMethods[se.Sel.Name] {
+		if !ok {
+			return true
+		}
+		if id, ok := se.X.(*ast.Ident); ok {
+			if path, sys := sysNames[id.Name]; sys {
+				if !sysNameOK(path, se.Sel.Name) {
+					out = append(out, fmt.Sprintf("%s: %s.%s fora da lista permitida de %s", name, id.Name, se.Sel.Name, path))
+				}
+				return true
+			}
+		}
+		if !bannedMethods[se.Sel.Name] {
 			return true
 		}
 		if se.Sel.Name == "Mount" && !calls[se] {
@@ -166,7 +211,7 @@ func sourceViolations(name, src string) []string {
 			}
 			return true
 		}
-		out = append(out, fmt.Sprintf("%s: %s escreve no disco", name, se.Sel.Name))
+		out = append(out, fmt.Sprintf("%s: %s escreve no disco ou abre processo", name, se.Sel.Name))
 		return true
 	})
 	return out
@@ -211,6 +256,23 @@ func TestContratoAutoteste(t *testing.T) {
 		{"os.Remove em apagar.go", removeFile, `package p; import "os"; func f() { os.Remove("a") }`, 1},
 		{"os.RemoveAll em apagar.go", removeFile, `package p; import "os"; func f() { os.RemoveAll("a") }`, 1},
 		{"syscall.Unlink", "x.go", `package p; import "syscall"; func f() { syscall.Unlink("a") }`, 1},
+		{"syscall.Write", "x.go", `package p; import "syscall"; func f() { syscall.Write(1, nil) }`, 1},
+		{"syscall.Syscall", "x.go", `package p; import "syscall"; func f() { syscall.Syscall(1, 0, 0, 0) }`, 1},
+		{"syscall.RawSyscall", "x.go", `package p; import "syscall"; func f() { syscall.RawSyscall(1, 0, 0, 0) }`, 1},
+		{"syscall.Exec", "x.go", `package p; import "syscall"; func f() { syscall.Exec("a", nil, nil) }`, 1},
+		{"syscall.ForkExec", "x.go", `package p; import "syscall"; func f() { syscall.ForkExec("a", nil, nil) }`, 1},
+		{"unix.Mkdirat", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Mkdirat(0, "a", 0) }`, 1},
+		{"unix.Symlinkat", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Symlinkat("a", 0, "b") }`, 1},
+		{"unix.Utimes", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Utimes("a", nil) }`, 1},
+		{"unix.Fchmodat", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Fchmodat(0, "a", 0, 0) }`, 1},
+		{"unix com apelido", "x.go", `package p; import u "golang.org/x/sys/unix"; func f() { u.Mkdirat(0, "a", 0) }`, 1},
+		{"unix com ponto", "x.go", `package p; import . "golang.org/x/sys/unix"`, 1},
+		{"windows.CreateFile", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.CreateFile(nil, 0, 0, nil, 0, 0, 0) }`, 1},
+		{"os.StartProcess", "x.go", `package p; import "os"; func f() { os.StartProcess("a", nil, nil) }`, 1},
+		{"f.Write", "x.go", `package p; func f(h H) { h.Write(nil) }`, 1},
+		{"f.WriteAt", "x.go", `package p; func f(h H) { h.WriteAt(nil, 0) }`, 1},
+		{"f.WriteString", "x.go", `package p; func f(h H) { h.WriteString("a") }`, 1},
+		{"Pwrite", "x.go", `package p; func f(h H) { h.Pwrite(nil, 0) }`, 1},
 		{"valor de método", "x.go", `package p; import "os"; var g = (*os.Root).RemoveAll`, 1},
 		{"Rename", "x.go", `package p; func f(r R) { r.Rename("a", "b") }`, 1},
 		{"WriteFile", "x.go", `package p; import "os"; func f() { os.WriteFile("a", nil, 0) }`, 1},
@@ -219,6 +281,8 @@ func TestContratoAutoteste(t *testing.T) {
 		{"Remove do root em apagar.go é a exceção", removeFile, `package p; func f(r R) { r.Remove("a") }`, 0},
 		{"campo Mount não é chamada", "x.go", `package p; func f(v V) string { return v.Mount }`, 0},
 		{"leitura", "x.go", `package p; import "os"; func f() { os.Lstat("a") }`, 0},
+		{"syscall só de leitura", "x.go", `package p; import "syscall"; var _ syscall.Stat_t; var _ = syscall.EPERM; func f() { var st syscall.Statfs_t; syscall.Statfs("a", &st) }`, 0},
+		{"x/sys só de leitura", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.GetDiskFreeSpaceEx(nil, nil, nil, nil) }`, 0},
 	}
 	for _, c := range cases {
 		if got := sourceViolations(c.file, c.src); len(got) != c.want {

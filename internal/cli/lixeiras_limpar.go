@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,20 +30,21 @@ type limparFlags struct {
 
 func newLimparCmd(deps Deps) *cobra.Command {
 	var f limparFlags
+	h := lixHelpFor(diagfmt.LangFromEnv(deps.UpdateCheck.env))
 	c := &cobra.Command{
 		Use:   "limpar",
-		Short: msg.LimparShort,
-		Long:  msg.LimparLong,
+		Short: h.limparShort,
+		Long:  h.limparLong,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runLimpar(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), deps, f)
 		},
 	}
-	c.Flags().BoolVar(&f.json, "json", false, msg.FlagLixeirasJSON)
-	c.Flags().BoolVar(&f.dryRun, "dry-run", false, msg.FlagLimparDry)
-	c.Flags().BoolVar(&f.sim, "sim", false, msg.FlagLimparSim)
-	c.Flags().StringVar(&f.volume, "volume", "", msg.FlagLixeirasVolume)
-	c.Flags().StringArrayVar(&f.incluir, "incluir", nil, msg.FlagLimparIncluir)
+	c.Flags().BoolVar(&f.json, "json", false, h.flagJSON)
+	c.Flags().BoolVar(&f.dryRun, "dry-run", false, h.flagDry)
+	c.Flags().BoolVar(&f.sim, "sim", false, h.flagSim)
+	c.Flags().StringVar(&f.volume, "volume", "", h.flagVolume)
+	c.Flags().StringArrayVar(&f.incluir, "incluir", nil, h.flagIncluir)
 	return c
 }
 
@@ -217,7 +216,7 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 		if f.sim {
 			return true, nil
 		}
-		_, _ = fmt.Fprintf(errOut, T("\nDigite o nome do volume (%s) para apagar, ou Enter para cancelar: ", "\nType the volume name (%s) to delete, or Enter to cancel: ", "\nEscriba el nombre del volumen (%s) para borrar, o Enter para cancelar: "), textsafe.Line(token))
+		_, _ = fmt.Fprintf(errOut, "\n%s "+T("Digite o nome do volume (%s) para apagar, ou Enter para cancelar: ", "Type the volume name (%s) to delete, or Enter to cancel: ", "Escriba el nombre del volumen (%s) para borrar, o Enter para cancelar: "), lixeiras.UndoWarning(lang), textsafe.Line(token))
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			return false, nil
@@ -261,7 +260,8 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 		return nil
 	}
 	// Ctrl+C só vale durante o apagar: para entre itens e mostra o parcial (nos prompts, o Ctrl+C normal do terminal)
-	ectx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	// (o primeiro Ctrl+C, SIGTERM ou SIGHUP para entre itens; o segundo encerra na hora)
+	ectx, stop := deps.lixSignals(ctx)
 	defer stop()
 	res := p.Execute(ectx)
 	vo.Result = res

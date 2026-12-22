@@ -332,3 +332,54 @@ func TestLimparDoisVolumesUmaSoLeituraDeStdin(t *testing.T) {
 		t.Fatalf("o buffer do primeiro prompt engoliu o segundo: err=%v executed=%d", err, fp.executed)
 	}
 }
+
+// A confirmação e o resumo dizem que não há como desfazer, nos três idiomas.
+func TestLimparConfirmacaoDizQueNaoHaComoDesfazer(t *testing.T) {
+	for lang, want := range map[string]string{"pt": "Não há como desfazer.", "en": "There is no undo.", "es": "No hay forma de deshacer."} {
+		deps, _, _ := limparSetup(t, lang, true, "outro\n")
+		out, errOut, _ := runLimparCmd(t, deps)
+		if !strings.Contains(out, want) || !strings.Contains(errOut, want) {
+			t.Errorf("%s: resumo e pedido de confirmação têm de dizer %q\nout=%s\nerr=%s", lang, want, out, errOut)
+		}
+	}
+}
+
+// Os comandos aparecem na ajuda (deixaram de ser Hidden) e a ajuda sai nos três idiomas.
+func TestLixeirasAjudaNosTresIdiomasEVisivel(t *testing.T) {
+	for lang, want := range map[string][]string{
+		"pt": {"Não há como desfazer.", "lixeiras", "Lixeiras de discos externos"},
+		"en": {"There is no undo.", "External-disk trash folders"},
+		"es": {"No hay forma de deshacer.", "Papeleras de discos externos"},
+	} {
+		deps, _, _ := limparSetup(t, lang, false, "")
+		var out, errb bytes.Buffer
+		root := NewRootCmdWith(&out, &errb, deps)
+		root.SetArgs([]string{"lixeiras", "limpar", "--help", "--no-update-check"})
+		_ = root.Execute()
+		out2 := out.String()
+		out.Reset()
+		root = NewRootCmdWith(&out, &errb, deps)
+		root.SetArgs([]string{"lixeiras", "--help", "--no-update-check"})
+		_ = root.Execute()
+		all := out2 + out.String()
+		for _, w := range want[:1] {
+			if !strings.Contains(all, w) {
+				t.Errorf("%s: ajuda sem %q:\n%s", lang, w, all)
+			}
+		}
+		if lang != "pt" && strings.Contains(out2, "Mostra o plano") {
+			t.Errorf("%s: ajuda em português:\n%s", lang, out2)
+		}
+		if !strings.Contains(all, want[len(want)-1]) {
+			t.Errorf("%s: ajuda sem %q:\n%s", lang, want[len(want)-1], all)
+		}
+	}
+	deps, _, _ := limparSetup(t, "", false, "")
+	var out, errb bytes.Buffer
+	root := NewRootCmdWith(&out, &errb, deps)
+	root.SetArgs([]string{"--help"})
+	_ = root.Execute()
+	if !strings.Contains(out.String(), "lixeiras") {
+		t.Errorf("`toolkit --help` não lista lixeiras:\n%s", out.String())
+	}
+}
