@@ -199,6 +199,7 @@ func tuiAreas(ctx context.Context, deps Deps, rd RecipeDeps, th tui.Theme, admin
 			newDiagTab(ctx, deps, rd, th),
 			newAppsNativosTab(ctx, deps, th),
 			newOtimizacaoTab(ctx, deps, th),
+			newLixeirasTab(ctx, deps, th),
 		}},
 		{Key: "seguranca", Title: msg.TUIAreaSeguranca, Short: msg.TUIAreaSegurancaShort, Tabs: []tui.Tab{
 			newPrivacyTab(ctx, deps, th),

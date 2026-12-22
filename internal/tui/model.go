@@ -244,6 +244,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.toActive(msg)
 			}
 		}
+		if msg.String() == "ctrl+c" && m.modal == modalNone {
+			if ir, ok := m.tabs[m.active].(Interrupter); ok && ir.Interrupt() {
+				return m, nil // o primeiro Ctrl+C é da seção (para o apagar); o segundo sai
+			}
+		}
 		if next, cmd, handled := m.execKey(msg.String()); handled {
 			return next, cmd
 		}

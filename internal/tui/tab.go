@@ -38,6 +38,11 @@ type Tab interface {
 // Reloader é implementada pelas abas que mostram o estado do sistema: depois de uma execução elas o releem.
 type Reloader interface{ Reload() tea.Cmd }
 
+// Interrupter é implementada pela seção que faz algo longo e interrompível (o apagar das lixeiras). O PRIMEIRO Ctrl+C vai
+// à seção: se Interrupt devolve true ela o consumiu (pediu para parar entre os itens) e a raiz NÃO sai; o segundo Ctrl+C,
+// com Interrupt devolvendo false, é da raiz e encerra na hora.
+type Interrupter interface{ Interrupt() bool }
+
 // Detailer é implementada pelas seções que têm painel de detalhe (docs/tui.md, fase 7). A partir de DetailMinWidth
 // colunas a raiz pergunta a Detail(w, h) o texto do item sob o cursor (w = DetailWidth) e o desenha à direita da lista,
 // que recebe o resto da largura. O painel é SÓ LEITURA (nunca repete ação) e usa só o que a seção já tem em memória.

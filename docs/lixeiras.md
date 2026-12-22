@@ -1,7 +1,8 @@
 # `toolkit lixeiras`: lixeiras e restos de sistema em SSD externo e pendrive
 
-> **Estado:** PR 2 de 3 (decisão do Paulo, 2026-12-21). O PR 1 acha e lista (`toolkit lixeiras`, só leitura); o PR 2 acrescenta o apagar pela
-> linha de comando (`toolkit lixeiras limpar`, seção "Apagar" abaixo). Nada aqui monta, ejeta ou eleva. A aba da TUI vem no PR 3. Como a regra do projeto é "nada só na CLI", **nenhuma release sai antes do PR 3**.
+> **Estado:** PR 3 de 3 (decisão do Paulo, 2026-12-21). O PR 1 acha e lista (`toolkit lixeiras`, só leitura); o PR 2 apaga pela linha de
+> comando (`toolkit lixeiras limpar`, seção "Apagar"); o PR 3 traz a aba da TUI (seção "A aba da TUI") e tira os dois comandos do `Hidden`.
+> Nada aqui monta, ejeta ou eleva. Com o PR 3 a regra "nada só na CLI" está cumprida; **tag e release são decisão do Paulo**.
 > O nome do comando é provisório (uma constante só, `lixeirasCommand` em `internal/cli/lixeiras.go`).
 
 ## Para que serve
@@ -125,7 +126,7 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 
 ## Uso
 
-O comando está **oculto da ajuda** (`Hidden`) até o PR 3: continua executável por nome, mas não aparece em `toolkit --help`.
+`toolkit lixeiras` e `toolkit lixeiras limpar` aparecem em `toolkit --help` (ajuda em pt/en/es).
 
 ```
 toolkit lixeiras                       lista (texto, pt-BR/en/es por TOOLKIT_LANG/LANG)
@@ -166,7 +167,7 @@ teste passa a conhecer a única exceção (ver "Apagar").
 
 ## Apagar: `toolkit lixeiras limpar` (PR 2)
 
-O comando segue `Hidden` até o PR 3. Apaga **de vez** (não move para outra lixeira).
+Apaga **de vez** (não move para outra lixeira).
 
 ```
 toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--sim] [--json]
@@ -276,6 +277,87 @@ um. O Ctrl+C (`os/signal`) fica na CLI.
    propriedade", e o quanto o livre sobe em APFS com snapshots.
 4. NTFS no macOS (só leitura): recusa com motivo, não testado com disco NTFS real.
 
-## Próximos PRs
+## A aba da TUI: "Lixeiras de discos externos" (PR 3)
 
-- **PR 3:** aba na TUI com a mesma capacidade (plano, confirmação digitada, relatório). Só então sai release.
+Área **Máquina**, depois de Otimização; o Início tem o objetivo "Limpar lixeiras de SSD e pendrive". É a mesma capacidade da CLI, com os
+mesmos componentes e teclas das outras abas de limpeza (`keys.go` é a legenda única), sem visual novo. Só o corpo da aba é pt/en/es
+(`TOOLKIT_LANG`/`LANG`); o título da seção e a barra de teclas seguem em pt como em todas as abas (o `Title()` fixo é o que o Início usa para achar a seção).
+
+**Passos:** 1. discos (os recusados aparecem esmaecidos, com o motivo) → 2. pastas achadas (nome, qual sistema, itens, tamanho; o que é só
+mostrar não marca) → 3. marcar/desmarcar (`espaço`; `b` = só as lixeiras; `t` = tudo que dá) → 4. `p` mostra o plano (só leitura) →
+5. `r` abre a confirmação: resumo, "Não há como desfazer." e **digitar o nome do disco** (o mesmo `ConfirmToken` da CLI) → 6. progresso →
+7. resultado com o espaço livre medido e o que ficou, com o motivo.
+
+**Nenhuma tecla única apaga.** Na confirmação toda tecla vira texto do campo (inclusive `s`, `y`, `q`, números); `Enter` só apaga com o nome
+exatamente igual; `Esc` cancela e o campo volta vazio; `Ctrl+U` limpa. A tela não apaga nada por conta própria e não afrouxa nenhum portão: ela usa
+`PrepareBy`/`Rescan`/`Execute` do pacote (a tela escolhe entrada por entrada com `EntryKey`, e `SelectBy` nunca marca o que `Markable` recusa).
+Depois do nome, o backend reabre o volume (portões e identidade refeitos), compara com o plano que a pessoa viu (`SameSelection`) e, se mudou,
+**mostra o plano de novo** e pede o nome outra vez (até 3 rodadas; depois recusa). O plano é de uso único (ID opaco). Nenhum descritor de volume
+fica aberto enquanto a pessoa digita.
+
+**Ctrl+C:** durante o apagar o primeiro cancela o contexto (checado a cada item; o item atual termina e o relatório mostra o que ficou); o segundo
+sai na hora. SIGTERM/SIGHUP valem como o primeiro (`lixSignals`).
+
+**Estados cobertos (testados):** vazio e sem disco externo (a listagem que falhou nunca diz "nenhum disco"), disco tirado no meio (`ErrLixGone`:
+"o disco não está mais lá", nada foi apagado), sem a permissão "Volumes removíveis" do macOS (a nota diz onde ligar: Ajustes do Sistema ›
+Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`Esc`), 80x24, 60x16 e sem cor (`NO_COLOR`).
+
+```
+ [0 Máquina › Lixeiras de discos externos]                               v0.5.0
+────────────────────────────────────────────────────────────────────────────────
+ LIXEIRAS DE DISCOS EXTERNOS · 2 disco(s)
+ > ✓ SSD (/Volumes/SSD) · EXFAT · USB · disk5 · 3 pasta(s) apagável(is)
+   - Macintosh HD (/) · recusado: é o volume do sistema
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ mover  Enter abrir  c ler de novo  ? ajuda  q sair
+```
+
+```
+ SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
+ marcados: 2 · 340 MB
+ » Nota do volume.
+ > [x] $RECYCLE.BIN  [lixeira · Windows] · 12 itens · 340 MB
+   [x] .Trashes  [lixeira · macOS] · 3 itens · 5 KB
+   [ ] .DS_Store  [resto de sistema · macOS] · 1 item · 6,1 KB
+   [-] System Volume Information  [só mostrar · Windows] · 2 itens · 100 B · só…
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ mover  espaço marcar  p ver plano  r remover…  b básico  ? ajuda  q sair
+```
+
+```
+ APAGAR DE VEZ AS PASTAS MARCADAS?
+ SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há como desfazer.
+
+ Volume: SSD (/Volumes/SSD)
+   Será apagado de vez:
+    - $RECYCLE.BIN
+   ! Não há como desfazer.
+
+ >[ Cancelar ]<   ( Apagar de vez: digite o nome )
+
+ Digite o nome do disco para apagar de vez, ou Esc para cancelar:
+ > ▏   (SSD)
+────────────────────────────────────────────────────────────────────────────────
+ Confirmação aberta: nada é apagado até você digitar o nome do disco e teclar …
+ digite o nome do disco  Enter apaga (só se igual)  Esc cancela  ? ajuda  q sair
+```
+
+```
+ ✓ Apagado: 3 itens · 1,0 KB                                         [x] fechar
+ RESULTADO DO APAGAR
+ Volume: SSD
+   [ok] $RECYCLE.BIN: apagado por inteiro
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ rolar  Esc voltar  ? ajuda  q sair
+```
+
+**Testes da aba:** `internal/tui/lixeiras_tab_test.go` e `lixeiras_model_test.go` (backend falso; o Model inteiro, inclusive que `q` e números não
+saem com o campo aberto e o Ctrl+C em duas etapas), `internal/cli/tui_lixeiras_test.go` (backend sobre `PrepareBy` falso, plano que mudou, disco
+que saiu, Model de ponta a ponta), `internal/lixeiras/selectby_test.go` e, **numa imagem de disco criada e desanexada pelo próprio teste**,
+`internal/lixeiras/tui_real_darwin_test.go` (`TOOLKIT_REAL_VOLUME_TEST=1`, pelo build-slot e FORA do sandbox): lê, abre o disco, tenta sem o
+nome (nada sai) e com o nome (as pastas saem; as sentinelas ficam iguais). Só nos testes (`export_test.go`) a listagem aceita a imagem; não há flag nem variável para isso.
+
+## A VERIFICAR em máquina real (aba)
+
+Windows com pendrive real, Linux com pendrive real, macOS com SSD real e com NTFS, a permissão "Volumes removíveis" de verdade e snapshots APFS.
+Nada disso foi exercitado fora de imagem virtual (macOS) e dados sintéticos.

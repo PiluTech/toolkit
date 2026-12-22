@@ -22,6 +22,7 @@ func newInicioTab(areas []tui.AreaDef, goos string, admin bool, th tui.Theme) tu
 		{msg.TUIInicioSaude, msg.TUIInicioSaudeDesc, "maquina", "Diagnóstico"},
 		{msg.TUIInicioNativos, msg.TUIInicioNativosDesc, "maquina", "Apps nativos"},
 		{msg.TUIInicioOtimizacao, msg.TUIInicioOtimizacaoDesc, "maquina", msg.TUISecaoOtimizacao},
+		{msg.TUIInicioLixeiras, msg.TUIInicioLixeirasDesc, "maquina", msg.TUISecaoLixeiras},
 		{msg.TUIInicioPrivacidade, msg.TUIInicioPrivDesc, "seguranca", "Privacidade"},
 		{msg.TUIInicioUSB, msg.TUIInicioUSBDesc, "seguranca", msg.TUISecaoUSB},
 		{msg.TUIInicioRede, msg.TUIInicioRedeDesc, "rede", msg.TUISecaoAnalise},

@@ -217,19 +217,38 @@ func ParseInclude(names []string) (map[string]bool, error) {
 	return out, nil
 }
 
-// Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
-// pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
-func Select(es []Entry, include map[string]bool) []Entry {
+// Markable diz se a entrada pode ser marcada para apagar: apagável pela classificação e pela leitura, e ou vem marcada (lixeira
+// com nome específico ou com prova no conteúdo) ou é resto de sistema (só entra se a pessoa pedir). Nome ambíguo sem prova, "só
+// mostrar" e subpasta própria já vazia nunca são marcáveis. É o que a tela deixa marcar; o portão do apagar refaz a conta.
+func Markable(e Entry) bool {
+	if !e.Deletable || (e.Sub != "" && e.Items == 0) {
+		return false
+	}
+	return e.DefaultMarked || e.Category == CatLeftover
+}
+
+// EntryKey identifica uma entrada entre uma leitura e outra (o nome cru e a subpasta): é o que a tela guarda ao marcar.
+func EntryKey(e Entry) string { return e.Raw + "\x00" + e.Sub }
+
+// SelectBy escolhe, entre as entradas lidas, as marcáveis que want aceita. Select é o caso da CLI; a tela escolhe uma a uma.
+func SelectBy(es []Entry, want func(Entry) bool) []Entry {
 	var out []Entry
 	for _, e := range es {
-		if !e.Deletable || (e.Sub != "" && e.Items == 0) { // subpasta própria já vazia: não há o que apagar nem o que confirmar
-			continue
-		}
-		if e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) {
+		if Markable(e) && want(e) {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
+// pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
+func Select(es []Entry, include map[string]bool) []Entry {
+	return SelectBy(es, includeWant(include))
+}
+
+func includeWant(include map[string]bool) func(Entry) bool {
+	return func(e Entry) bool { return e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) }
 }
 
 // SameSelection diz se o plano visto pelo usuário (shown) ainda vale diante da leitura nova (fresh): as mesmas pastas, as
@@ -268,7 +287,7 @@ type Prepared struct {
 	lim    Limits
 	root   *os.Root
 	ro     bool
-	incl   map[string]bool
+	want   func(Entry) bool
 }
 
 // Items é o plano atual (o que a leitura mais recente selecionou).
@@ -285,6 +304,12 @@ func (p *Prepared) Close() {
 // Prepare abre o volume (identidade no descritor e reconsulta ao sistema com UUID), lê a raiz de novo e seleciona o plano.
 // Volume que não passa no portão, lista incompleta e leitura que falha são erro: nada fica apagável na dúvida.
 func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, include map[string]bool) (*Prepared, error) {
+	return PrepareBy(ctx, goos, d, v, lim, includeWant(include))
+}
+
+// PrepareBy é o Prepare em que quem chama (a tela) diz, entrada por entrada, o que quer apagar. Só entram as marcáveis
+// (Markable) que want aceita: want nunca afrouxa o portão, só restringe.
+func PrepareBy(ctx context.Context, goos string, d Deps, v Volume, lim Limits, want func(Entry) bool) (*Prepared, error) {
 	if err := volumeGate(goos, v); err != nil {
 		return nil, err
 	}
@@ -292,7 +317,7 @@ func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, inc
 	if err != nil {
 		return nil, err
 	}
-	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, incl: include,
+	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, want: want,
 		ro: v.ReadOnly || (goos == "darwin" && (v.FS == "ntfs" || v.FS == "ntfs3"))}
 	if _, err := p.Rescan(ctx); err != nil {
 		p.Close()
@@ -321,7 +346,7 @@ func (p *Prepared) Rescan(ctx context.Context) (changed bool, err error) {
 	if rs.Incomplete {
 		return false, fmt.Errorf("%w: a leitura da raiz não terminou (%s)", ErrGate, rs.Err)
 	}
-	fresh := Select(rs.Entries, p.incl)
+	fresh := SelectBy(rs.Entries, p.want)
 	changed = p.items != nil && !SameSelection(p.items, fresh)
 	p.items = fresh
 	return changed, nil

@@ -21,7 +21,7 @@ saída. Em CI (`CI`, `GITHUB_ACTIONS`, `TF_BUILD` e semelhantes ligadas; vazio, 
 ## Áreas e seções (fase 3 do redesign, variante A)
 
 A raiz tem **áreas**, cada uma com **seções** (as abas): `0 Início` (objetivos que levam às outras áreas, abaixo), `1 Instalar` (Apps, Receitas), `2 Máquina`
-(Diagnóstico, Apps nativos, Otimização), `3 Segurança` (Privacidade, USB permitidos (experimental)), `4 Rede` (Análise: a leitura da rede, só leitura; veja "Rede › Análise" abaixo) e `5 Histórico` (Execuções, o Log). Tudo continua numa lista PLANA de seções (`Model.tabs`):
+(Diagnóstico, Apps nativos, Otimização, Lixeiras de discos externos), `3 Segurança` (Privacidade, USB permitidos (experimental)), `4 Rede` (Análise: a leitura da rede, só leitura; veja "Rede › Análise" abaixo) e `5 Histórico` (Execuções, o Log). Tudo continua numa lista PLANA de seções (`Model.tabs`):
 execução, seleção, `Reloader`, resultados e origens seguem por índice plano; `Model.areas` só agrupa os índices.
 `NewWithAreas(o, []AreaDef)` monta o modo áreas (é o que `toolkit` abre, via `tui.RunAreas`); `New(o, tabs...)` é o modo
 legado (uma área por aba, números 1 a N, Tab percorre todas, sem a linha 2) e segue valendo para os testes.
@@ -459,3 +459,11 @@ confirmações; nunca rodou numa máquina real (A VERIFICAR em VM) e nada se apl
   desfeito, plano mudou, precisa de administrador, falha no meio (registro restaurado na hora).
 - Início: objetivo "Permitir só os USB conhecidos (modo empresa) — experimental" (`! só Windows` / `! experimental · pede administrador` / `! experimental`).
 - Goldens: `usb_{principal,confirma,confirma_semadmin,recusado,armado,manter,desconhecido,linux,home,faixa_aplicado}_{80x24,120x40,60x16}.golden`.
+
+## Lixeiras de discos externos (área Máquina)
+
+Seção `internal/tui/lixeiras_tab.go` (backend real em `internal/cli/tui_lixeiras.go`). Passos, teclas e telas em `docs/lixeiras.md` ("A aba da TUI").
+Pontos de contrato da TUI: (1) a confirmação é DIGITADA (o nome do disco; nenhuma tecla única apaga) e a seção captura todas as teclas enquanto ela
+está aberta ou o apagar roda; (2) `tui.Interrupter` (opcional): o primeiro `Ctrl+C` durante o apagar é da seção (cancela o contexto), o segundo vai à
+raiz, que sai; (3) o plano é de uso único por ID opaco e, se mudou entre o plano visto e o apagar, a seção mostra o novo e pede o nome de novo;
+(4) o corpo é pt/en/es, o título/teclas seguem em pt como nas outras abas.

@@ -54,7 +54,7 @@ func TestTUIOtimizacaoNaAreaMaquinaDepoisDeAppsNativos(t *testing.T) {
 	for _, tb := range areas[2].Tabs {
 		titles = append(titles, tb.Title())
 	}
-	if areas[2].Key != "maquina" || strings.Join(titles, ",") != "Diagnóstico,Apps nativos,Otimização" {
+	if areas[2].Key != "maquina" || strings.Join(titles, ",") != "Diagnóstico,Apps nativos,Otimização,Lixeiras de discos externos" {
 		t.Fatalf("seções da Máquina: %v", titles)
 	}
 	if calls != 0 {

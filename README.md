@@ -132,6 +132,11 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
   versão fixada e com hash conferido.
 - **Não roda a TUI inteira como root.** No Linux e no macOS, o `sudo` vai só nos comandos que precisam.
   No Windows, o toolkit pede elevação (UAC) só quando algo escolhido exige admin.
+- **Lixeiras de SSD e pendrive (`toolkit lixeiras`, aba "Lixeiras de discos externos"):** só mexe em disco externo que
+  ela prova ser externo, só nas pastas de uma lista fechada na raiz do volume e só depois de você **digitar o nome do
+  disco**. Apagar é **permanente**: não vai para outra lixeira e **não há como desfazer**. Nunca toca no disco do
+  sistema, em outro volume do mesmo disco físico nem no que só é mostrado (ex.: `System Volume Information`).
+  Detalhes e limites em [docs/lixeiras.md](docs/lixeiras.md).
 - **Não grava segredos no log.** Tokens como o `GITHUB_TOKEN` são mascarados.
 
 ## Documentação
@@ -140,6 +145,7 @@ Diagnósticos (RAM, disco, `sfc`, DISM, rede) também são receitas. Formato com
 - [docs/decisoes.md](docs/decisoes.md): as decisões tomadas sobre a proposta, uma por linha.
 - [docs/catalogo.md](docs/catalogo.md): formato do catálogo de apps.
 - [docs/receitas.md](docs/receitas.md): formato das receitas e ciclo de reboot e retomada.
+- [docs/lixeiras.md](docs/lixeiras.md): `toolkit lixeiras`, o que apaga, o que nunca apaga e a aba da TUI.
 - [CONTRIBUTING.md](CONTRIBUTING.md): como adicionar um app ou uma receita.
 - [SECURITY.md](SECURITY.md): como reportar uma vulnerabilidade.
 - [docs/briefing.md](docs/briefing.md) e [docs/proposta.md](docs/proposta.md): pedido original e
