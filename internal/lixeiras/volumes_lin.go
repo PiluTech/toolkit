@@ -173,6 +173,7 @@ func listLinux(ctx context.Context, d Deps) ([]Volume, []string, error) {
 				v.refuse(RefSameDisk, "está no mesmo disco físico que o sistema")
 			case miErr != nil || len(mounts) == 0:
 				v.refuse(RefUnknown, "não deu para ler /proc/self/mountinfo")
+				v.queryFailed = true
 			case serviceParts[strings.ToLower(strings.TrimSpace(leaf.PartType))]:
 				v.refuse(RefPartition, "partição de serviço (EFI, Recovery ou reservada)")
 			case !validUUID(leaf.UUID):

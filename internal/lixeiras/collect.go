@@ -82,6 +82,7 @@ func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim 
 			refusal = RefLink
 		}
 		v.refuse(refusal, "")
+		v.queryFailed = errors.Is(err, ErrQuery)
 		vr.Err = errText(err)
 		vr.Notes = append(vr.Notes, Note{Code: code})
 		return

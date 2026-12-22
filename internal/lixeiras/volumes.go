@@ -86,18 +86,7 @@ func (d Deps) run(ctx context.Context, name string, args ...string) ([]byte, err
 // ListVolumes lista os volumes (candidatos e recusados, com o motivo) do sistema goos. Só leitura. O que não deu para ler
 // volta em skipped: nunca vira "nenhum volume" em silêncio.
 func ListVolumes(ctx context.Context, goos string, d Deps) (vols []Volume, skipped []string) {
-	var err error
-	var note []string // discos descartados em silêncio pelo filtro: entram em "não lido", com o motivo
-	switch goos {
-	case "darwin":
-		vols, note, err = listMac(ctx, d)
-	case "linux":
-		vols, note, err = listLinux(ctx, d)
-	case "windows":
-		vols, err = listWindows(ctx, d)
-	default:
-		return nil, []string{"sistema sem suporte: " + textsafe.Line(goos)}
-	}
+	vols, note, err := listVolumes(ctx, goos, d)
 	skipped = append(skipped, note...)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -107,6 +96,20 @@ func ListVolumes(ctx context.Context, goos string, d Deps) (vols []Volume, skipp
 		}
 	}
 	return vols, skipped
+}
+
+// listVolumes separa os discos descartados pelo filtro (note) da consulta ao sistema que falhou (err).
+func listVolumes(ctx context.Context, goos string, d Deps) (vols []Volume, note []string, err error) {
+	switch goos {
+	case "darwin":
+		return listMac(ctx, d)
+	case "linux":
+		return listLinux(ctx, d)
+	case "windows":
+		vols, err = listWindows(ctx, d)
+		return vols, nil, err
+	}
+	return nil, []string{"sistema sem suporte: " + textsafe.Line(goos)}, nil
 }
 
 // refuse marca o volume como recusado (nunca candidato).

@@ -48,7 +48,7 @@ func TestLixBackendMotivoDaInterrupcaoTeclaXSinal(t *testing.T) {
 		be := &lixBackend{deps: deps, lang: deps.diagLang()}
 		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
 		ctx, cancel := context.WithCancelCause(context.Background())
-		cancel(c.cause)
+		fp.onExecute = func() { cancel(c.cause) } // cancelado DURANTE o apagar
 		ex, err := be.Execute(ctx, p.ID)
 		if err != nil || ex.Result == nil {
 			t.Fatalf("%s: %+v %v", c.name, ex, err)

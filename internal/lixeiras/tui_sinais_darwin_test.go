@@ -92,15 +92,9 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 		t.Fatal(err)
 	}
 
-	// em que posição da lista de discos a imagem aparece (a lista é ordenada pelo ponto de montagem)
-	rep := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), "", lixeiras.Limits{})
-	idx := -1
-	for i, v := range rep.Volumes {
-		if v.Volume.Mount == mount {
-			idx = i
-		}
-	}
-	if idx < 0 {
+	// o helper só enxerga a imagem deste teste (a posição numa lista com outros discos pode mudar entre um processo e outro)
+	rep := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), mount, lixeiras.Limits{})
+	if len(rep.Volumes) != 1 || rep.Volumes[0].Volume.Mount != mount {
 		t.Fatalf("a imagem de teste não está na lista de discos: %+v", rep.Volumes)
 	}
 
@@ -114,6 +108,27 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	}
 	var out syncBuf
 	cmd.Stdout, cmd.Stderr = &out, &out
+	// falhou: guarda FORA do t.TempDir a tela inteira, a lista de discos que o teste usou e outra lida na hora
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		list := func(r *lixeiras.Report) (s string) {
+			for i, v := range r.Volumes {
+				s += fmt.Sprintf("%d mount=%q device=%q eligible=%v refusal=%q detail=%q err=%q\n", i, v.Volume.Mount, v.Volume.Device, v.Volume.Eligible, v.Volume.Refusal, v.Volume.Detail, v.Err)
+			}
+			return s + fmt.Sprintf("skipped=%q\n", r.Skipped)
+		}
+		f, err := os.CreateTemp(os.Getenv("TOOLKIT_SIG_DUMP"), "tui-sinais-*.txt")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		now := lixeiras.Collect(context.Background(), "darwin", lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), "", lixeiras.Limits{})
+		_, _ = fmt.Fprintf(f, "caso=%s mount=%q\n\n== lista do teste\n%s\n== lista na hora da falha\n%s\n== tela sem ANSI\n%s\n\n== saída bruta\n%q\n", t.Name(), mount, list(rep), list(now), ansi.Strip(out.String()), out.String())
+		t.Logf("diagnóstico em %s", f.Name())
+	})
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +161,9 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	}
 	wait(0, "TKSIG") // a lista de discos foi lida
 	// as teclas são tratadas em ordem; só o que lê o disco (abrir, plano) precisa ser esperado
-	wait(send(strings.Repeat("\x1b[B", idx)+"\r"), ".Trash-1003") // abre o disco
-	wait(send("r"), "desfazer")                                   // o plano das pastas marcadas, com a confirmação
-	send("TKSIG\r")                                               // confirma pelo nome: o apagar começa
+	wait(send("\r"), ".Trash-1003") // abre o disco
+	wait(send("r"), "desfazer")     // o plano das pastas marcadas, com a confirmação
+	send("TKSIG\r")                 // confirma pelo nome: o apagar começa
 
 	var pid int
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
@@ -218,6 +233,9 @@ const typedCtrlC = syscall.Signal(0)
 // helperTUISigterm roda a aba REAL (backend e sinais de produção) dentro do pty; só o Remove é lento, para o sinal cair no meio.
 func helperTUISigterm() {
 	deps := cli.Deps{GOOS: "darwin", Lixeiras: cli.LixDeps{
+		Collect: func(ctx context.Context, goos string, d lixeiras.Deps, _ string, lim lixeiras.Limits) *lixeiras.Report {
+			return lixeiras.Collect(ctx, goos, d, os.Getenv("TK_MOUNT"), lim)
+		},
 		Deps: lixeiras.SlowRemove(lixeiras.AllowImages(lixeiras.Deps{Runner: toolexec.OSRunner{}}), 900*time.Millisecond, os.Getenv("TK_MARKER")),
 	}}
 	// como o main: o ctx é cancelado pelo SIGINT (o caso que o Run precisa tratar como o SIGTERM)

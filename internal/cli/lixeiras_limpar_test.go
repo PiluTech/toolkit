@@ -13,11 +13,12 @@ import (
 
 // fakePrep é um volume preparado de mentira: a CLI do apagar só roda de verdade sobre volumes que o teste do pacote cria.
 type fakePrep struct {
-	items    []lixeiras.Entry
-	after    []lixeiras.Entry // plano depois do Rescan (nil = igual)
-	executed int
-	result   *lixeiras.Result
-	closed   bool
+	onExecute func()
+	items     []lixeiras.Entry
+	after     []lixeiras.Entry // plano depois do Rescan (nil = igual)
+	executed  int
+	result    *lixeiras.Result
+	closed    bool
 }
 
 func (f *fakePrep) Items() []lixeiras.Entry { return f.items }
@@ -27,8 +28,14 @@ func (f *fakePrep) Rescan(context.Context) (bool, error) {
 	}
 	return false, nil
 }
-func (f *fakePrep) Execute(context.Context) *lixeiras.Result { f.executed++; return f.result }
-func (f *fakePrep) Close()                                   { f.closed = true }
+func (f *fakePrep) Execute(context.Context) *lixeiras.Result {
+	f.executed++
+	if f.onExecute != nil {
+		f.onExecute()
+	}
+	return f.result
+}
+func (f *fakePrep) Close() { f.closed = true }
 
 func limparSetup(t *testing.T, lang string, interactive bool, stdin string) (Deps, *fakePrep, *int) {
 	t.Helper()

@@ -44,6 +44,7 @@ const (
 	LeftGate        = "recusado"
 	LeftIdentity    = "identidade"
 	LeftInterrupted = "interrompido"
+	LeftQuery       = "consulta"
 )
 
 const maxLeft = 50 // itens que sobraram detalhados por pasta; o resto só entra na conta
@@ -78,10 +79,12 @@ type Result struct {
 	Items       []ItemResult `json:"items"`
 	Interrupted bool         `json:"interrupted,omitempty"`
 	// BySystem: a interrupção veio de um sinal do sistema (SIGTERM/SIGHUP, ou SIGINT sem tecla na TUI), não do Ctrl+C digitado.
-	BySystem     bool   `json:"by_system,omitempty"`
-	Aborted      string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
-	RemovedItems int    `json:"removed_items"`
-	RemovedBytes int64  `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
+	BySystem bool   `json:"by_system,omitempty"`
+	Aborted  string `json:"aborted,omitempty"` // a identidade do volume falhou no meio: o resto não foi tocado
+	// QueryFailed: o que abortou foi a consulta ao sistema falhar, não o disco ter mudado.
+	QueryFailed  bool  `json:"query_failed,omitempty"`
+	RemovedItems int   `json:"removed_items"`
+	RemovedBytes int64 `json:"removed_bytes"` // soma dos tamanhos dos arquivos comuns que saíram (medida do toolkit)
 	// Free* são o espaço livre do volume lido antes e depois (medido, não calculado). Measured=false: não deu para medir e
 	// nada se promete sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode não subir no mesmo valor.
 	FreeBefore uint64 `json:"free_before,omitempty"`
@@ -454,14 +457,18 @@ func (p *Prepared) Execute(ctx context.Context) *Result {
 		it := ItemResult{Name: e.Name, Pattern: e.Pattern, Origin: e.Origin, Sub: textsafe.Line(e.Sub), PlannedItems: e.Items, PlannedBytes: e.Bytes}
 		switch {
 		case res.Aborted != "":
-			it.Status, it.Reason, it.Detail = StatusSkipped, LeftIdentity, res.Aborted
+			code := LeftIdentity
+			if res.QueryFailed {
+				code = LeftQuery
+			}
+			it.Status, it.Reason, it.Detail = StatusSkipped, code, res.Aborted
 		case ctx.Err() != nil:
 			res.Interrupted = true
 			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
 		default:
 			p.removeTop(ctx, e, &it)
-			if it.Reason == LeftIdentity {
-				res.Aborted = it.Detail
+			if it.Reason == LeftIdentity || it.Reason == LeftQuery {
+				res.Aborted, res.QueryFailed = it.Detail, it.Reason == LeftQuery
 			}
 			if ctx.Err() != nil {
 				res.Interrupted = true
@@ -501,7 +508,11 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
 			return
 		}
-		skip(it, LeftIdentity, err)
+		code := LeftIdentity
+		if errors.Is(err, ErrQuery) {
+			code = LeftQuery
+		}
+		skip(it, code, err)
 		return
 	}
 	rfi, err := p.root.Lstat(".")

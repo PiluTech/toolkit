@@ -25,7 +25,8 @@ $parts = @(Get-Disk | ForEach-Object {
   Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | ForEach-Object {
     $p = $_
     $v = $null
-    try { $v = $p | Get-Volume -ErrorAction Stop } catch { $v = $null }
+    $err = $false
+    try { $v = $p | Get-Volume -ErrorAction Stop } catch { $v = $null; $err = $true }
     $path = ''
     if ($v) { $path = [string]$v.Path }
     $serial = ''
@@ -34,7 +35,7 @@ $parts = @(Get-Disk | ForEach-Object {
       Disk = [int]$d.Number; Bus = [string]$d.BusType; DiskRO = [bool]$d.IsReadOnly; PartRO = [bool]$p.IsReadOnly
       PartSystem = [bool]($p.IsSystem -or $p.IsBoot); PartType = [string]$p.Type; GptType = [string]$p.GptType; Letter = [string]$p.DriveLetter; Paths = @($p.AccessPaths | ForEach-Object { [string]$_ })
       FS = $(if ($v) { [string]$v.FileSystem } else { '' }); Label = $(if ($v) { [string]$v.FileSystemLabel } else { '' })
-      DriveType = $(if ($v) { [string]$v.DriveType } else { '' }); VolumePath = $path; Serial = $serial
+      DriveType = $(if ($v) { [string]$v.DriveType } else { '' }); VolumePath = $path; Serial = $serial; VolErr = $err
     }
   }
 })
@@ -55,6 +56,7 @@ type winPart struct {
 	DriveType  string   `json:"DriveType"`
 	VolumePath string   `json:"VolumePath"`
 	Serial     string   `json:"Serial"`
+	VolErr     bool     `json:"VolErr"` // o Get-Volume falhou nesta partição
 }
 
 // winList tolera o ConvertTo-Json do PowerShell 5.1, que devolve um objeto onde há um elemento só.
@@ -110,23 +112,19 @@ func listWindows(ctx context.Context, d Deps) ([]Volume, error) {
 	}
 	var out []Volume
 	for _, p := range doc.Parts {
-		if !strings.EqualFold(p.Bus, "USB") || p.FS == "" && p.VolumePath == "" {
-			continue // só discos USB, e só partição que tem volume (nada de reservada)
+		// só discos USB, e só partição que tem volume (nada de reservada); a que tem letra ou pasta mas cujo Get-Volume falhou
+		// aparece recusada, para não parecer que o disco saiu
+		failed := p.VolErr && winMount(p) != ""
+		if !strings.EqualFold(p.Bus, "USB") || p.FS == "" && p.VolumePath == "" && !failed {
+			continue
 		}
 		v := Volume{Label: p.Label, FS: strings.ToLower(p.FS), Device: p.VolumePath, Disk: "PhysicalDrive" + strconv.Itoa(p.Disk), Bus: strings.ToUpper(p.Bus), Serial: strings.ToUpper(p.Serial), CaseFold: FoldFS(p.FS), ReadOnly: p.PartRO || p.DiskRO, UUID: volumeGUID(p.VolumePath)}
-		switch {
-		case p.Letter != "":
-			v.Mount = strings.ToUpper(p.Letter) + `:\`
-		default:
-			for _, a := range p.Paths {
-				if a != "" && !strings.HasPrefix(a, `\\?\`) {
-					v.Mount = a
-					break
-				}
-			}
-		}
+		v.Mount = winMount(p)
 		v.Mounted = v.Mount != ""
 		switch {
+		case failed:
+			v.refuse(RefUnknown, "o Get-Volume falhou nesta partição")
+			v.queryFailed = true
 		case isServicePartition(p):
 			v.refuse(RefPartition, "partição EFI, de recuperação ou reservada do Windows: não é de dados")
 		case !v.Mounted:
@@ -145,6 +143,19 @@ func listWindows(ctx context.Context, d Deps) ([]Volume, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// winMount é a letra ou, sem ela, a primeira pasta de montagem da partição ("" = não montada).
+func winMount(p winPart) string {
+	if p.Letter != "" {
+		return strings.ToUpper(p.Letter) + `:\`
+	}
+	for _, a := range p.Paths {
+		if a != "" && !strings.HasPrefix(a, `\\?\`) {
+			return a
+		}
+	}
+	return ""
 }
 
 // servicePartTypes: Get-Partition .Type de partição que nunca guarda dados (System = EFI, Reserved = MSR, Recovery) e os

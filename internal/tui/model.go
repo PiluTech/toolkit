@@ -7,6 +7,8 @@ import (
 	"syscall"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/PiluTech/toolkit/internal/diagfmt"
 )
 
 // Mínimo para desenhar a TUI: abaixo disso a tela vira um aviso (docs/tui.md).
@@ -114,6 +116,16 @@ func (m *Model) FinalReport() string {
 		}
 	}
 	return ""
+}
+
+// signalDetail pergunta às seções o que dizer na saída por sinal (interface opcional: idioma e "nada foi apagado").
+func (m *Model) signalDetail() (nothingDeleted bool, lang diagfmt.Lang) {
+	for _, t := range m.tabs {
+		if h, ok := t.(interface{ SignalDetail() (bool, diagfmt.Lang) }); ok {
+			return h.SignalDetail()
+		}
+	}
+	return false, diagfmt.PT
 }
 
 func (m *Model) signalRunning() bool {

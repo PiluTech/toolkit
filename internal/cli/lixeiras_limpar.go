@@ -230,10 +230,23 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 	pctx, cancel := context.WithTimeout(ctx, lixeirasTimeout)
 	p, err := deps.lixPrepare(pctx, v, incl)
 	cancel()
-	if err != nil {
+	// explain troca o erro cru por uma frase: Ctrl+C antes de apagar e consulta que falhou não são "o disco saiu"
+	explain := func(err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return errors.New(T("interrompido antes de apagar: nada foi apagado", "interrupted before deleting: nothing was deleted", "interrumpido antes de borrar: no se borró nada"))
+		case errors.Is(err, lixeiras.ErrQuery) || errors.Is(err, context.DeadlineExceeded):
+			return errors.New(T("não consegui conferir o disco agora. Nada foi apagado; tente de novo", "could not check the disk right now. Nothing was deleted; try again", "no pude comprobar el disco ahora. No se borró nada; inténtelo de nuevo"))
+		}
 		return err
 	}
+	if err != nil {
+		return explain(err)
+	}
 	defer p.Close()
+	if ctx.Err() != nil {
+		return explain(ctx.Err())
+	}
 	// o plano vale por pouco tempo: se a pasta foi trocada ou cresceu muito desde o que foi mostrado, mostra de novo
 	fresh := p.Items()
 	for round := 0; !lixeiras.SameSelection(shown, fresh); round++ {
@@ -252,7 +265,7 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 		}
 		shown = fresh
 		if _, err := p.Rescan(ctx); err != nil {
-			return err
+			return explain(err)
 		}
 		fresh = p.Items()
 	}

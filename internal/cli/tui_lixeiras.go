@@ -98,7 +98,7 @@ func (b *lixBackend) volume(vr lixeiras.VolumeReport, cands []lixeiras.Volume) t
 	if v.ReadOnly {
 		parts = append(parts, b.T("somente leitura", "read-only", "solo lectura"))
 	}
-	out := tui.LixVolume{ID: lixVolID(v), Name: lixeiras.VolumeName(v), Detail: strings.Join(parts, " · "), Eligible: v.Eligible, Incomplete: vr.Incomplete, Err: textsafe.Line(vr.Err)}
+	out := tui.LixVolume{ID: lixVolID(v), Name: lixeiras.VolumeName(v), Detail: strings.Join(parts, " · "), Eligible: v.Eligible, QueryFailed: v.QueryFailed(), Incomplete: vr.Incomplete, Err: textsafe.Line(vr.Err)}
 	if !v.Eligible {
 		out.Refusal = lixeiras.RefusalText(v.Refusal, b.lang)
 		return out
@@ -222,6 +222,13 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 	pctx, cancel := context.WithTimeout(ctx, lixeirasTimeout)
 	p, err := b.deps.lixPrepareBy(pctx, pl.vol, func(e lixeiras.Entry) bool { return pl.keys[lixeiras.EntryKey(e)] })
 	cancel()
+	// Ctrl+C ou sinal durante a preparação: seja o que for que ela devolveu, o apagar não começou (p só vale sem erro)
+	if ctx.Err() != nil {
+		if err == nil {
+			p.Close()
+		}
+		return tui.LixExec{}, tui.ErrLixInterrupted
+	}
 	if err != nil {
 		return tui.LixExec{}, b.openErr(err)
 	}
@@ -250,9 +257,13 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 	return tui.LixExec{Result: b.result(res)}, nil
 }
 
-// openErr traduz a falha de abrir o volume: disco que saiu ou trocado vira ErrLixGone (nada foi apagado).
+// openErr traduz a falha de abrir o volume: disco que saiu ou trocado vira ErrLixGone; consulta que falhou ou estourou o prazo
+// vira ErrLixQuery (nada foi apagado em nenhum dos dois).
 func (b *lixBackend) openErr(err error) error {
 	msg := textsafe.Line(err.Error())
+	if errors.Is(err, lixeiras.ErrQuery) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %s", tui.ErrLixQuery, msg)
+	}
 	gone := errors.Is(err, lixeiras.ErrIdentity) || errors.Is(err, lixeiras.ErrNotCandidate) || errors.Is(err, lixeiras.ErrMountLink) || errors.Is(err, fs.ErrNotExist)
 	if gone {
 		return fmt.Errorf("%w: %s", tui.ErrLixGone, msg)
@@ -293,7 +304,16 @@ func (b *lixBackend) result(r *lixeiras.Result) *tui.LixResult {
 	}
 	if r.Aborted != "" {
 		out.Kind = tui.ResultError
-		out.Lines = append(out.Lines, T("A identidade do volume falhou no meio: o resto não foi tocado.", "The volume identity failed midway: the rest was not touched.", "La identidad del volumen falló a mitad: el resto no se tocó."))
+		switch {
+		case !r.QueryFailed:
+			out.Lines = append(out.Lines, T("A identidade do volume falhou no meio: o resto não foi tocado.", "The volume identity failed midway: the rest was not touched.", "La identidad del volumen falló a mitad: el resto no se tocó."))
+		case r.RemovedItems > 0:
+			out.Lines = append(out.Lines, T("Não consegui conferir o disco no meio: o resto não foi tocado.", "Could not check the disk midway: the rest was not touched.", "No pude comprobar el disco a mitad: el resto no se tocó."))
+		default: // nada saiu: só a frase, sem "identidade" nem medida de espaço
+			out.Title = T("Não consegui conferir o disco agora", "Could not check the disk right now", "No pude comprobar el disco ahora")
+			out.Lines = []string{T("Nada foi apagado; tente de novo (c).", "Nothing was deleted; try again (c).", "No se borró nada; inténtelo de nuevo (c).")}
+			return out
+		}
 	}
 	for _, it := range r.Items {
 		if it.Status == lixeiras.StatusDone || len(out.Lines) >= 4 {

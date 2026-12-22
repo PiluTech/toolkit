@@ -88,6 +88,17 @@ número de série e o **mesmo UUID, não vazio** (e não só zeros). Se a recons
 sozinho não basta). FAT/exFAT usam o que o sistema dá como UUID (o `diskutil` dá um, o `lsblk` dá o serial `XXXX-XXXX`); sem nenhum, o
 volume só aparece na lista de recusados. O PR 2 repete essa conferência entre o plano e a execução.
 
+**Três recusas diferentes, três mensagens** (todas sem apagar nada; a conferência de identidade é a mesma):
+- **Cancelado** (Ctrl+C ou sinal durante a preparação): "Interrompido antes de apagar: nada foi apagado".
+- **A consulta ao sistema falhou** (`diskutil`, `lsblk`, `mountinfo`, PowerShell ou `Get-Volume` sem resposta; prazo estourado):
+  "Não consegui conferir o disco agora. Nada foi apagado; tente de novo". A consulta ganha **uma** nova tentativa curta.
+  Se falhar no meio do apagar, o volume inteiro para (`consulta`).
+- **O volume sumiu ou não é o mesmo** (`identidade`): "O disco saiu", sem nova tentativa.
+
+Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre,
+e o apagar pela CLI e pela TUI não acontece nessa máquina. Falha para o lado seguro; fica para correção própria.
+No Windows, se o `Get-Partition` de um disco falhar, as partições dele somem da lista e a mensagem ainda é a de disco que saiu.
+
 ## Como lê cada entrada
 
 - `os.Root.FS()` + `Lstat` em TODA entrada; só **pasta comum** é percorrida; arquivo comum soma bytes.
@@ -146,7 +157,7 @@ No `--json` o stdout é só o JSON (o aviso de "lendo" só sai no texto, em stde
 
 `internal/lixeiras/contrato_test.go`: todo comando é `ReadOnly` e sem `Elevate`, de uma lista fechada; o script do Windows só usa
 `Get-*`/`ForEach-Object`/`Where-Object`/`ConvertTo-Json`, ASCII e sem aspas duplas; **nenhum arquivo do pacote chama função que
-escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
+escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. Sem resolver tipos, o contrato também recusa tipo próprio que contenha `exec.Cmd` e atribuição de `Name`/`Elevate`; escrita por ponteiro para o campo passa (limite escrito no teste). O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
 teste passa a conhecer a única exceção (ver "Apagar").
 
 ## Testes
@@ -310,7 +321,7 @@ sai na hora. **Sinais na TUI (SIGINT, SIGTERM, SIGHUP; SIGINT como sinal, `kill 
 cancela **entre os itens**, o `Run` **espera o Execute terminar (até 10 s)**, restaura a tela, imprime o **relatório parcial** no terminal e sai com
 **código ≠ 0** (`tui.SignalError`; `cli.ReportSignalExit`); se o Execute não termina em 10 s sai pelo prazo (`TimedOut`). A mensagem de saída só diz o
 que aconteceu: cita o relatório apenas quando ele foi impresso, e sem terminar o apagar manda ler os discos de novo (`Unfinished`: "saiu antes de o
-apagar terminar"). SIGHUP (o terminal se foi): cancela entre os itens, **espera o mesmo prazo** e sai, **sem imprimir nem citar relatório**. Sem apagar
+apagar terminar"). Sinal **durante a preparação** (antes de apagar) não tem relatório: a saída diz "interrompido antes de apagar: nada foi apagado". "Parou entre os itens" e o relatório só aparecem quando o apagar rodou. A mensagem de saída segue o idioma (pt/en/es). SIGHUP (o terminal se foi): cancela entre os itens, **espera o mesmo prazo** e sai, **sem imprimir nem citar relatório**. Sem apagar
 em andamento (outras abas, ou a leitura dos discos) o sinal sai como sempre; SIGINT na CLI continua como estava.
 **Depois do primeiro sinal, outro sinal (INT, TERM ou HUP, em qualquer mistura) e o Ctrl+C digitado são engolidos**: a tela mostra "Encerrando:
 termina o item atual e fecha a tela." e nunca há `os.Exit` com a TUI aberta (o terminal ficaria em alt-screen/raw). O prazo de 10 s é a saída

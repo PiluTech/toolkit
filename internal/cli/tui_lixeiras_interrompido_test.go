@@ -1,0 +1,49 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/PiluTech/toolkit/internal/lixeiras"
+	"github.com/PiluTech/toolkit/internal/tui"
+)
+
+func TestLixBackendExecuteCanceladoNaPreparacaoNaoDizQueODiscoSaiu(t *testing.T) {
+	for _, prepErr := range []error{fmt.Errorf("x: %w", lixeiras.ErrIdentity), fmt.Errorf("x: %w", context.Canceled), nil} {
+		deps, fp, _ := lixTUIDeps(t, "")
+		ctx, cancel := context.WithCancel(context.Background())
+		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
+			cancel()
+			if prepErr != nil {
+				return nil, prepErr
+			}
+			return fp, nil
+		}
+		be := &lixBackend{deps: deps, lang: deps.diagLang()}
+		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
+		_, err := be.Execute(ctx, p.ID)
+		if !errors.Is(err, tui.ErrLixInterrupted) || errors.Is(err, tui.ErrLixGone) {
+			t.Errorf("prepare=%v: %v", prepErr, err)
+		}
+		if fp.executed != 0 || (prepErr == nil && !fp.closed) {
+			t.Errorf("prepare=%v: executed=%d closed=%v", prepErr, fp.executed, fp.closed)
+		}
+	}
+}
+
+func TestLixBackendExecuteConsultaQueFalhaOuEstouraOPrazo(t *testing.T) {
+	for _, prepErr := range []error{fmt.Errorf("x: %w", lixeiras.ErrQuery), fmt.Errorf("x: %w", context.DeadlineExceeded)} {
+		deps, _, _ := lixTUIDeps(t, "")
+		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
+			return nil, prepErr
+		}
+		be := &lixBackend{deps: deps, lang: deps.diagLang()}
+		p := lixPlanFor(t, be, lixeiras.EntryKey(lixReport().Volumes[0].Entries[0]))
+		_, err := be.Execute(context.Background(), p.ID)
+		if !errors.Is(err, tui.ErrLixQuery) || errors.Is(err, tui.ErrLixGone) {
+			t.Errorf("%v: %v", prepErr, err)
+		}
+	}
+}
