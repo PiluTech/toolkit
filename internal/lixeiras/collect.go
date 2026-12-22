@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 )
 
 // Códigos de nota (texto em report.go).
@@ -31,6 +32,16 @@ const (
 func Collect(ctx context.Context, goos string, d Deps, onlyMount string, lim Limits) *Report {
 	r := &Report{OS: goos, Generated: d.now()}
 	vols, skipped := ListVolumes(ctx, goos, d)
+	// `diskutil list external` já respondeu, válido, sem NENHUM disco com o disco ligado: antes de afirmar isso, UMA nova
+	// consulta. A releitura de identidade (reconfirm) tem a dela e não passa por aqui.
+	if goos == "darwin" && len(vols) == 0 && len(skipped) == 0 && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			skipped = []string{"tempo esgotado ou cancelado"}
+		case <-time.After(gonePause):
+			vols, skipped = ListVolumes(ctx, goos, d)
+		}
+	}
 	r.Skipped = skipped
 	for _, v := range vols {
 		if onlyMount != "" && v.Mount != onlyMount {

@@ -92,13 +92,22 @@ volume só aparece na lista de recusados. O PR 2 repete essa conferência entre 
 - **Cancelado** (Ctrl+C ou sinal durante a preparação): "Interrompido antes de apagar: nada foi apagado".
 - **A consulta ao sistema falhou** (`diskutil`, `lsblk`, `mountinfo`, PowerShell ou `Get-Volume` sem resposta; prazo estourado):
   "Não consegui conferir o disco agora. Nada foi apagado; tente de novo". A consulta ganha **uma** nova tentativa curta.
-  Se falhar no meio do apagar, o volume inteiro para (`consulta`).
+  Se falhar no meio do apagar, o volume inteiro para (`consulta`). Falha seguida de ausência na nova tentativa continua sendo falha de
+  consulta: são uma ausência só, não se afirma que o disco saiu.
 - **O volume não é o mesmo** (`identidade`): outro volume ou outro nó no mesmo ponto de montagem, o mesmo volume em outro ponto, ou
-  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa.
+  UUID, `dev` ou série diferentes. Recusa na hora, sem nova tentativa, e a mensagem diz que o disco naquele ponto não é o que foi lido
+  (não que sumiu).
 - **O volume não veio na reconsulta** (ausente ou sem ponto de montagem, sem erro): o `diskutil` já omitiu por um instante um volume
   montado. **Antes do primeiro `Remove`** há **uma** nova consulta depois de 800 ms (cancelável); se ele voltar, toda a conferência roda
   de novo sobre o resultado novo, inclusive a do descritor aberto; se continuar ausente, "O disco saiu" (`saiu`). Depois do primeiro
   `Remove` não há nova tentativa: o volume inteiro para (`identidade`). A nova tentativa é uma só, somando a da consulta que falhou.
+
+**A listagem vazia no macOS** (`diskutil list external` válido e sem nenhum disco) ganha **uma** nova consulta, 800 ms depois e
+cancelável, antes de afirmar "nenhum SSD externo" ou "o disco saiu da lista" (CLI e TUI; vale a resposta da segunda). Se ela falhar ou for
+cancelada, o resultado é "não deu para listar", e `--volume` não diz que o volume não existe.
+
+**O que o resultado afirma** sai do que aconteceu, não da contagem de itens: "nada foi apagado" só quando nenhum `Remove` deu certo (pasta
+vazia removida conta 0 itens, mas saiu); "no meio", "o resto" e "parcial" só quando algum `Remove` foi chamado e algo ficou.
 
 Limite conhecido (Linux): com um segundo disco interno que o filtro descarta (nem USB nem removível), a reconsulta recusa sempre.
 Como a leitura também abre o volume pela mesma conferência, nessa máquina os discos externos aparecem recusados: nada é listado

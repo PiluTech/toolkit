@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -87,5 +88,24 @@ func TestLimparInterrupcaoDepoisDeTerminar(t *testing.T) {
 	out, errOut, err := runLimparCmd(t, deps, "--sim", "--volume", "/Volumes/SSD")
 	if err != nil || strings.Contains(errOut, "outros volumes") || strings.Contains(out, "parcial") {
 		t.Errorf("err=%v stderr=%q\n%s", err, errOut, out)
+	}
+}
+
+// Listagem que falhou não é "esse volume não existe".
+func TestVolumePedidoComListagemQueFalhou(t *testing.T) {
+	for _, args := range [][]string{{"lixeiras", "--no-update-check", "--volume", "/Volumes/SSD"}, {"lixeiras", "limpar", "--no-update-check", "--sim", "--volume", "/Volumes/SSD"}} {
+		deps, fp, _ := limparSetup(t, "", false, "")
+		setReport(t, &deps, &lixeiras.Report{OS: "darwin", Skipped: []string{"diskutil list external: saiu com 1"}})
+		var out, errb bytes.Buffer
+		root := NewRootCmdWith(&out, &errb, deps)
+		root.SetArgs(args)
+		err := root.Execute()
+		all := out.String() + errb.String()
+		if err != nil {
+			all += err.Error()
+		}
+		if err == nil || !strings.Contains(all, "diskutil list external") || strings.Contains(all, "nenhum volume") || fp.executed != 0 {
+			t.Errorf("%v: err=%v\n%s", args, err, all)
+		}
 	}
 }

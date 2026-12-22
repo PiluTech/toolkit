@@ -97,8 +97,8 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 	_, _ = fmt.Fprintln(errOut, msg.LixeirasReading)
 	rep := deps.lixeirasCollect(rctx, f.volume)
 	cancel()
-	if f.volume != "" && len(rep.Volumes) == 0 {
-		return fmt.Errorf(msg.LixeirasNoVolume, printable(f.volume))
+	if err := missingVolume(rep, f.volume, lang); err != nil {
+		return err
 	}
 	var cands []lixeiras.Volume
 	for _, vr := range rep.Volumes {
