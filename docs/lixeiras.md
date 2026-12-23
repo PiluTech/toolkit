@@ -51,6 +51,7 @@ O limpador **nunca marca sozinho** lixeira que não é da conta atual, em nenhum
   dono do arquivo vem da montagem); o dono real do arquivo só serve para perceber que mudou.
 - **Lixeira de outro sistema** (`.Trash-1000` vista no macOS ou no Windows): não há como provar o dono; aparece desmarcada.
 - **Como root (ou SYSTEM)** nada compartilhado vem marcado.
+- **Pasta compartilhada vazia** (sem nada dentro) vem marcada no próprio sistema, com a conta conhecida: não há nada de ninguém nela.
 - **O número não é uma pessoa:** 501 (macOS) e 1000 (Linux) são o padrão do primeiro usuário e se repetem entre computadores. Por isso o
   texto diz "outras contas ou computadores" e não promete que a parte marcada é de quem está usando.
 - **Não dá para provar = não se apaga** (`nao-provado`): arquivo solto, link, nome que não é uid nem SID, erro de leitura da pasta de

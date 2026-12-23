@@ -240,3 +240,25 @@ func TestPlanoDizQuantasSaoDeOutraContaEDeQueId(t *testing.T) {
 		}
 	}
 }
+
+// Pasta compartilhada vazia não guarda nada de ninguém e vem marcada; o portão usa a MESMA condição da leitura (sem conta
+// conhecida, recusa). O aviso de contas diz que o número se repete.
+func TestPortaoDaPastaVaziaESemContaConhecida(t *testing.T) {
+	f := newVolFixture(t)
+	if err := os.Mkdir(f.path(".Trashes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := f.prepareChosen(t, nil)
+	if len(p.Items()) != 1 {
+		t.Fatalf("plano = %+v", p.Items())
+	}
+	p.deps.UID = func() (int, bool) { return -1, false }
+	if res := p.Execute(context.Background()); res.OK() || f.spy.calls.Load() != 0 || !exists(f.path(".Trashes")) {
+		t.Fatalf("sem conta conhecida: %+v", res)
+	}
+	for _, l := range []diagfmt.Lang{diagfmt.PT, diagfmt.EN, diagfmt.ES} {
+		if s := noteText(NoteOwners, l); !strings.Contains(s, "501") || !strings.Contains(s, "1000") {
+			t.Errorf("%v: %s", l, s)
+		}
+	}
+}

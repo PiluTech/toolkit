@@ -211,7 +211,7 @@ func (p *Prepared) choiceGate(e Entry) error {
 	}
 	uid, known := p.deps.uid()
 	a := account{goos: p.goos, uid: uid, uidKnown: known, sid: p.deps.sid()}
-	if a.owns(spec.Key, e.Owner) || (e.emptyShared && a.sameSystem(spec.Origin) && !a.root()) {
+	if a.mine(e, spec) {
 		return nil
 	}
 	return gate("não é da conta atual (ou não dá para provar) e não foi escolhida")

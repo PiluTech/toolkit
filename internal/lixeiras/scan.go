@@ -276,7 +276,7 @@ var ambiguous = map[string]bool{"RECYCLER": true, "RECYCLED": true, ".Trash": tr
 // marcada quando é da conta atual; a que não é (ou não dá para provar) só sai por escolha explícita.
 func decide(e *Entry, spec Spec, o Options) {
 	a := o.account()
-	mine := a.owns(spec.Key, e.Owner) || (e.emptyShared && a.sameSystem(spec.Origin) && !a.root() && (a.uidKnown || a.sid != ""))
+	mine := a.mine(*e, spec)
 	e.foreign = spec.Category == CatTrash && !mine
 	e.Deletable = spec.Deletable
 	switch {

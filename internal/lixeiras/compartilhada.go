@@ -105,6 +105,12 @@ func (d Deps) sid() string {
 	return ""
 }
 
+// mine: a lixeira é da conta atual, ou é uma pasta compartilhada VAZIA do próprio sistema (não há nada de ninguém). A leitura e
+// o portão de apagar usam esta mesma condição.
+func (a account) mine(e Entry, spec Spec) bool {
+	return a.owns(spec.Key, e.Owner) || (e.emptyShared && a.sameSystem(spec.Origin) && !a.root() && (a.uidKnown || a.sid != ""))
+}
+
 // ItemName é o nome do item como aparece na tela e como se escolhe na CLI: "pasta/dono" ou só o nome.
 func ItemName(e Entry) string {
 	if e.Sub != "" {
