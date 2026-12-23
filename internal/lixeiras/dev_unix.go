@@ -23,3 +23,6 @@ func sysOwner(fi fs.FileInfo) (int, bool) {
 	}
 	return 0, false
 }
+
+// systemSID: fora do Windows não há SID.
+func systemSID() string { return "" }

@@ -108,7 +108,7 @@ func goneFixture(t *testing.T, firstTop string, lists ...string) (*volFix, *Prep
 			t.Fatal(err)
 		}
 	} else {
-		f.put(t, "$RECYCLE.BIN/"+firstTop, "i")
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/"+firstTop, "i")
 	}
 	f.put(t, ".Trash-1000/files/b", "bb")
 	p := f.prepare(t)
@@ -136,7 +136,7 @@ func goneFixture(t *testing.T, firstTop string, lists ...string) (*volFix, *Prep
 }
 
 func TestExecuteVolumeSomeUmaVezAntesDoPrimeiroApagar(t *testing.T) {
-	f, p, fr := goneFixture(t, "S-1/$I1", "vazia", "ok")
+	f, p, fr := goneFixture(t, "S-1-5-21-1/$I1", "vazia", "ok")
 	res := p.Execute(context.Background())
 	if !res.OK() || exists(f.path("$RECYCLE.BIN")) || exists(f.path(".Trash-1000")) {
 		t.Fatalf("res = %+v", res)
@@ -147,7 +147,7 @@ func TestExecuteVolumeSomeUmaVezAntesDoPrimeiroApagar(t *testing.T) {
 }
 
 func TestExecuteVolumeSomeDuasVezes(t *testing.T) {
-	f, p, fr := goneFixture(t, "S-1/$I1", "vazia", "vazia", "ok")
+	f, p, fr := goneFixture(t, "S-1-5-21-1/$I1", "vazia", "vazia", "ok")
 	res := p.Execute(context.Background())
 	if !res.Gone || res.Aborted == "" || f.spy.calls.Load() != 0 || res.Items[0].Reason != LeftGone {
 		t.Fatalf("res = %+v", res)
@@ -160,7 +160,7 @@ func TestExecuteVolumeSomeDuasVezes(t *testing.T) {
 // No meio do apagar vale a regra de antes: aborta sem nova tentativa. Com a primeira lixeira VAZIA o contador de itens fica
 // em 0, mas o apagar já começou.
 func TestExecuteVolumeSomeNoMeioNaoRepete(t *testing.T) {
-	for name, first := range map[string]string{"com conteúdo": "S-1/$I1", "primeira vazia": ""} {
+	for name, first := range map[string]string{"com conteúdo": "S-1-5-21-1/$I1", "primeira vazia": ""} {
 		f, p, fr := goneFixture(t, first, "ok", "vazia", "ok")
 		res := p.Execute(context.Background())
 		if res.Gone || res.Items[1].Reason != LeftIdentity || res.Aborted == "" || !exists(f.path(".Trash-1000/files/b")) || exists(f.path("$RECYCLE.BIN")) {
@@ -175,7 +175,7 @@ func TestExecuteVolumeSomeNoMeioNaoRepete(t *testing.T) {
 func mkdir(p string) error { return os.Mkdir(p, 0o755) }
 
 func TestExecuteTextoDoDiscoQueSaiu(t *testing.T) {
-	_, p, _ := goneFixture(t, "S-1/$I1", "vazia")
+	_, p, _ := goneFixture(t, "S-1-5-21-1/$I1", "vazia")
 	res := p.Execute(context.Background())
 	for lang, want := range map[diagfmt.Lang]string{diagfmt.PT: "o disco saiu; nada foi apagado", diagfmt.EN: "the disk is gone; nothing was deleted", diagfmt.ES: "el disco salió; no se borró nada"} {
 		if s := ResultText(res, lang); !strings.Contains(s, want) || strings.Contains(s, "identidade do volume") {
@@ -185,7 +185,7 @@ func TestExecuteTextoDoDiscoQueSaiu(t *testing.T) {
 }
 
 func TestExecuteCancelarNaPausaEInterrompidoAntesDeApagar(t *testing.T) {
-	f, p, fr := goneFixture(t, "S-1/$I1", "vazia", "ok")
+	f, p, fr := goneFixture(t, "S-1-5-21-1/$I1", "vazia", "ok")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p.deps.Runner = pauseCanceler{fr, cancel}
@@ -213,7 +213,7 @@ func TestExecuteConsultaFalhaDepoisDeRemoverPastaVazia(t *testing.T) {
 
 // Erro e depois ausência não são duas ausências: o disco não "saiu".
 func TestExecuteConsultaFalhaEDepoisVazioNaoDizQueSaiu(t *testing.T) {
-	_, p, _ := goneFixture(t, "S-1/$I1", "erro", "vazia")
+	_, p, _ := goneFixture(t, "S-1-5-21-1/$I1", "erro", "vazia")
 	res := p.Execute(context.Background())
 	if res.Gone || !res.QueryFailed || !res.Untouched {
 		t.Fatalf("res = %+v", res)

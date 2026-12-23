@@ -2,6 +2,8 @@ package lixeiras
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"testing"
 )
 
@@ -28,13 +30,15 @@ func TestMarkable(t *testing.T) {
 // PrepareBy só restringe: a tela escolhe uma a uma, mas nunca leva o que não é marcável (nem o que o portão recusa).
 func TestPrepareByRestringeSemAfrouxar(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a", "a")
+	own := strconv.Itoa(os.Getuid())
+	f.put(t, ".Trashes/"+own+"/a", "a")
 	f.put(t, ".Trash-1000/files/b", "bb")
 	f.put(t, ".DS_Store", "ds")
 	f.put(t, "RECYCLER/Fotos/x", "x") // nome ambíguo sem prova: nunca marcável
 	f.put(t, "System Volume Information/x", "n")
 	all := func(Entry) bool { return true }
-	p, err := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, all)
+	other := map[string]bool{EntryKey(Entry{Raw: ".Trash-1000"}): true}
+	p, err := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, all, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +47,11 @@ func TestPrepareByRestringeSemAfrouxar(t *testing.T) {
 	for _, e := range p.Items() {
 		got[e.Raw] = true
 	}
-	if len(got) != 3 || !got["$RECYCLE.BIN"] || !got[".Trash-1000"] || !got[".DS_Store"] {
+	if len(got) != 3 || !got[".Trashes"] || !got[".Trash-1000"] || !got[".DS_Store"] {
 		t.Fatalf("querer tudo leva só o marcável: %v", got)
 	}
 	only := func(e Entry) bool { return e.Raw == ".Trash-1000" }
-	p2, err := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, only)
+	p2, err := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, only, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,12 +60,12 @@ func TestPrepareByRestringeSemAfrouxar(t *testing.T) {
 		t.Fatalf("plano = %+v", it)
 	}
 	res := p2.Execute(context.Background())
-	if !res.OK() || exists(f.path(".Trash-1000")) || !exists(f.path("$RECYCLE.BIN")) || !exists(f.path("RECYCLER")) || !exists(f.path("System Volume Information")) {
+	if !res.OK() || exists(f.path(".Trash-1000")) || !exists(f.path(".Trashes")) || !exists(f.path("RECYCLER")) || !exists(f.path("System Volume Information")) {
 		t.Errorf("res=%+v", res)
 	}
 	// a leitura nova (Rescan) respeita a mesma escolha
 	f.put(t, ".Trash-1000/files/novo", "n")
-	p3, _ := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, only)
+	p3, _ := PrepareBy(context.Background(), "darwin", f.deps, f.v, Limits{}, only, other)
 	defer p3.Close()
 	if _, err := p3.Rescan(context.Background()); err != nil || len(p3.Items()) != 1 {
 		t.Errorf("Rescan: %v %+v", err, p3.Items())

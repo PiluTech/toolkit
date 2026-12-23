@@ -101,6 +101,12 @@ type Entry struct {
 	PermKind string `json:"perm_kind,omitempty"`
 	// NoRead: a própria pasta não tem bit de leitura (o .Trashes do Finder, modo 1333): o tamanho não dá para ler.
 	NoRead bool `json:"no_read,omitempty"`
+	// Owner: o id (uid ou SID) da pasta dentro de uma lixeira compartilhada, ou de um .Trash-<uid>.
+	Owner string `json:"owner,omitempty"`
+	// Explicit: não é da conta atual (ou não dá para provar): só sai se a pessoa escolher o item.
+	Explicit bool `json:"explicit,omitempty"`
+	// Stays: há mais coisas soltas na pasta compartilhada que não dá para provar de quem são; elas ficam.
+	Stays bool `json:"stays,omitempty"`
 	// Sub: só o CONTEÚDO desta subpasta é a entrada (macOS: ".Trashes/<uid>" do próprio usuário, quando o .Trashes não deixa
 	// listar). Apagar esvazia a subpasta e nunca remove o .Trashes nem a subpasta. OtherSubs: existem outras subpastas (de outros
 	// usuários) que o toolkit não vê nem apaga.
@@ -110,6 +116,14 @@ type Entry struct {
 	// ident é a identidade (Lstat) da pasta de topo, ou da Sub, vista na leitura. O apagar a compara com os.SameFile logo antes
 	// de tocar na pasta: pasta trocada depois da leitura = não é apagada.
 	ident fs.FileInfo
+	// top é a identidade da pasta compartilhada de cima (só quando Sub é a pasta de uma conta).
+	top fs.FileInfo
+	// peers são as contas vistas na mesma pasta compartilhada: se mudarem, o plano é mostrado de novo.
+	peers string
+	// foreign: lixeira que não é da conta atual (ou sem prova de dono).
+	foreign bool
+	// emptyShared: pasta compartilhada sem nada dentro (só ela sai, e só se continuar vazia).
+	emptyShared bool
 }
 
 // Códigos de Entry.Why e de Entry.PermKind.
@@ -120,8 +134,8 @@ const (
 	WhyReadOnly    = "somente-leitura"
 	WhyTruncated   = "leitura-cortada" // a leitura bateu em MaxItems ou MaxDepth: o que há dentro não foi visto por inteiro
 	WhyState       = "nao-lida"        // a pasta não foi lida por inteiro (permissão, erro, ignorada)
-	WhyOtherUser   = "outro-usuario"   // .Trash-<uid>, ou .Trash com pasta, de outro usuário (Linux)
-	WhyUnproven    = "nao-provado"     // .Trash (Linux) com algo que não dá para provar que é do próprio usuário
+	WhyForeign     = "outra-conta"     // de outra conta ou computador, ou sem prova de dono: só por escolha explícita
+	WhyUnproven    = "nao-provado"     // pasta compartilhada sem nenhuma pasta de conta e com algo que não dá para provar
 
 	PermPrivacy = "privacidade" // EPERM
 	PermMode    = "modo"        // EACCES

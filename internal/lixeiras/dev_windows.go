@@ -19,3 +19,21 @@ func sysReparse(fi fs.FileInfo) bool {
 }
 
 func sysOwner(fs.FileInfo) (int, bool) { return 0, false }
+
+// systemSID é o SID da conta do processo, lido do token (sem rodar comando). "" quando não dá.
+func systemSID() string {
+	tok, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = tok.Close() }()
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	s, err := u.User.Sid.String()
+	if err != nil {
+		return ""
+	}
+	return s
+}

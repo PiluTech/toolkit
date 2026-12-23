@@ -194,10 +194,27 @@ func entryGate(v Volume, e Entry) error {
 		return gate("sem identidade lida")
 	case (spec.WantDir && e.Kind != "pasta") || (!spec.WantDir && e.Kind != "arquivo"):
 		return gate("o tipo não é o esperado")
-	case e.Sub != "" && (spec.Key != ".Trashes" || !strings.HasPrefix(e.Sub, e.Raw+"/")):
-		return gate("subpasta só vale para o .Trashes")
+	case e.OtherSubs && (spec.Key != ".Trashes" || !strings.HasPrefix(e.Sub, e.Raw+"/")):
+		return gate("subpasta própria só vale para o .Trashes")
+	case e.Sub != "" && (!sharedPattern(spec.Key) || !validOwner(spec.Key, e.Owner) || e.Sub != e.Raw+"/"+e.Owner):
+		return gate("a subpasta não é a pasta de uma conta")
 	}
 	return nil
+}
+
+// choiceGate recalcula de quem é a lixeira com a conta que está rodando AGORA: a que não é dela só passa se a pessoa a
+// escolheu (chosen). Vale mesmo para uma entrada que diga vir marcada.
+func (p *Prepared) choiceGate(e Entry) error {
+	spec, ok := Classify(e.Raw, p.Volume.CaseFold)
+	if !ok || spec.Category != CatTrash || p.chosen[EntryKey(e)] {
+		return nil
+	}
+	uid, known := p.deps.uid()
+	a := account{goos: p.goos, uid: uid, uidKnown: known, sid: p.deps.sid()}
+	if a.owns(spec.Key, e.Owner) || (e.emptyShared && a.sameSystem(spec.Origin) && !a.root()) {
+		return nil
+	}
+	return gate("não é da conta atual (ou não dá para provar) e não foi escolhida")
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -249,10 +266,10 @@ func ParseInclude(names []string) (map[string]bool, error) {
 // com nome específico ou com prova no conteúdo) ou é resto de sistema (só entra se a pessoa pedir). Nome ambíguo sem prova, "só
 // mostrar" e subpasta própria já vazia nunca são marcáveis. É o que a tela deixa marcar; o portão do apagar refaz a conta.
 func Markable(e Entry) bool {
-	if !e.Deletable || (e.Sub != "" && e.Items == 0) {
+	if !e.Deletable || (e.OtherSubs && e.Items == 0) {
 		return false
 	}
-	return e.DefaultMarked || e.Category == CatLeftover
+	return e.DefaultMarked || e.Explicit || e.Category == CatLeftover
 }
 
 // EntryKey identifica uma entrada entre uma leitura e outra (o nome cru e a subpasta): é o que a tela guarda ao marcar.
@@ -272,11 +289,13 @@ func SelectBy(es []Entry, want func(Entry) bool) []Entry {
 // Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
 // pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
 func Select(es []Entry, include map[string]bool) []Entry {
-	return SelectBy(es, includeWant(include))
+	return SelectBy(es, includeWant(include, nil))
 }
 
-func includeWant(include map[string]bool) func(Entry) bool {
-	return func(e Entry) bool { return e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) }
+func includeWant(include, chosen map[string]bool) func(Entry) bool {
+	return func(e Entry) bool {
+		return e.DefaultMarked || (e.Category == CatLeftover && include[e.Pattern]) || (e.Explicit && chosen[EntryKey(e)])
+	}
 }
 
 // SameSelection diz se o plano visto pelo usuário (shown) ainda vale diante da leitura nova (fresh): as mesmas pastas, as
@@ -287,7 +306,7 @@ func SameSelection(shown, fresh []Entry) bool {
 	}
 	for i := range shown {
 		a, b := shown[i], fresh[i]
-		if a.Raw != b.Raw || a.Sub != b.Sub || a.Kind != b.Kind {
+		if a.Raw != b.Raw || a.Sub != b.Sub || a.Kind != b.Kind || a.Owner != b.Owner || a.Explicit != b.Explicit || a.peers != b.peers || statOwner(a.ident) != statOwner(b.ident) {
 			return false
 		}
 		// SameFile sozinho não percebe uma pasta recriada que herdou o mesmo inode (ext4 reaproveita): o ModTime da pasta de topo
@@ -316,6 +335,10 @@ type Prepared struct {
 	root   *os.Root
 	ro     bool
 	want   func(Entry) bool
+	// chosen: EntryKey dos itens que só entram por escolha explícita e que a pessoa escolheu.
+	chosen map[string]bool
+	// emptied: lixeiras compartilhadas de onde esta execução já tirou algo (o ModTime delas deixou de valer).
+	emptied map[string]bool
 	// touched: algum Remove já foi chamado. A partir daí o volume ausente aborta sem nova consulta.
 	touched bool
 	// removed: algum Remove deu certo.
@@ -335,13 +358,13 @@ func (p *Prepared) Close() {
 
 // Prepare abre o volume (identidade no descritor e reconsulta ao sistema com UUID), lê a raiz de novo e seleciona o plano.
 // Volume que não passa no portão, lista incompleta e leitura que falha são erro: nada fica apagável na dúvida.
-func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, include map[string]bool) (*Prepared, error) {
-	return PrepareBy(ctx, goos, d, v, lim, includeWant(include))
+func Prepare(ctx context.Context, goos string, d Deps, v Volume, lim Limits, include, chosen map[string]bool) (*Prepared, error) {
+	return PrepareBy(ctx, goos, d, v, lim, includeWant(include, chosen), chosen)
 }
 
 // PrepareBy é o Prepare em que quem chama (a tela) diz, entrada por entrada, o que quer apagar. Só entram as marcáveis
 // (Markable) que want aceita: want nunca afrouxa o portão, só restringe.
-func PrepareBy(ctx context.Context, goos string, d Deps, v Volume, lim Limits, want func(Entry) bool) (*Prepared, error) {
+func PrepareBy(ctx context.Context, goos string, d Deps, v Volume, lim Limits, want func(Entry) bool, chosen map[string]bool) (*Prepared, error) {
 	if err := volumeGate(goos, v); err != nil {
 		return nil, err
 	}
@@ -349,7 +372,7 @@ func PrepareBy(ctx context.Context, goos string, d Deps, v Volume, lim Limits, w
 	if err != nil {
 		return nil, err
 	}
-	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, want: want,
+	p := &Prepared{Volume: v, goos: goos, deps: d, lim: lim, root: root, want: want, chosen: chosen,
 		ro: v.ReadOnly || (goos == "darwin" && (v.FS == "ntfs" || v.FS == "ntfs3"))}
 	if _, err := p.Rescan(ctx); err != nil {
 		p.Close()
@@ -371,14 +394,14 @@ func (p *Prepared) Rescan(ctx context.Context) (changed bool, err error) {
 	sctx, cancel := context.WithTimeout(ctx, p.lim.volumeTimeout())
 	defer cancel()
 	uid, uidKnown := p.deps.uid()
-	rs, err := scan(sctx, NewRootTreeAt(p.root, p.Volume.Mount), Options{Fold: p.Volume.CaseFold, ReadOnly: p.ro, Limits: p.lim, GOOS: p.goos, UID: uid, UIDKnown: uidKnown})
+	rs, err := scan(sctx, NewRootTreeAt(p.root, p.Volume.Mount), Options{Fold: p.Volume.CaseFold, ReadOnly: p.ro, Limits: p.lim, GOOS: p.goos, UID: uid, UIDKnown: uidKnown, SID: p.deps.sid()})
 	if err != nil {
 		return false, err
 	}
 	if rs.Incomplete {
 		return false, fmt.Errorf("%w: a leitura da raiz não terminou (%s)", ErrGate, rs.Err)
 	}
-	fresh := SelectBy(rs.Entries, p.want)
+	fresh := SelectBy(rs.Entries, func(e Entry) bool { return p.want(e) && (!e.Explicit || p.chosen[EntryKey(e)]) })
 	changed = p.items != nil && !SameSelection(p.items, fresh)
 	p.items = fresh
 	return changed, nil
@@ -534,6 +557,10 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 		skip(it, LeftGate, err)
 		return
 	}
+	if err := p.choiceGate(e); err != nil {
+		skip(it, LeftGate, err)
+		return
+	}
 	if err := p.recheck(ctx); err != nil {
 		if ctx.Err() != nil { // Ctrl+C durante a conferência não é falha de identidade
 			it.Status, it.Reason = StatusInterrupted, LeftInterrupted
@@ -558,8 +585,12 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 	t := &tally{ctx: ctx, deps: p.deps, touched: &p.touched, anyRemoved: &p.removed, rootDev: rootDev, rootKnown: rootKnown, maxDepth: p.lim.depth()}
 
 	switch {
-	case e.Sub != "":
+	case e.OtherSubs:
 		p.emptyOwnTrashes(e, it, t)
+	case e.Sub != "":
+		p.removeOwnerDir(e, it, t)
+	case sharedPattern(e.Pattern):
+		p.removeEmptyShared(e, it, t)
 	case e.Kind == "arquivo":
 		p.removeFileEntry(e, it, t)
 	default:
@@ -608,25 +639,101 @@ func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
 		}
 		return
 	}
-	if sharedTrash(p.goos, e.Pattern) {
-		// a prova é refeita no descritor aberto, antes do primeiro Remove, sem confiar na leitura
-		uid, known := p.deps.uid()
-		if why := sharedTrashRefusal(NewRootTree(sub), ".", uid, known); why != "" {
-			_ = sub.Close()
-			skip(it, LeftGate, gate("há pasta de outro usuário, ou algo que não dá para provar que é seu"))
-			return
-		}
-		t.onlyTop = strconv.Itoa(uid) // o que surgir depois da prova fica (e a .Trash, não vazia, também)
-		if p.deps.afterProof != nil {
-			p.deps.afterProof()
-		}
-	}
 	t.empty(sub, "", 0)
 	_ = sub.Close() // antes de remover a própria pasta (no Windows não se remove pasta aberta)
 	if t.interrupted || len(t.left)+t.leftMore > 0 {
 		return
 	}
 	// RemovedItems conta o que havia DENTRO da pasta (como Entry.Items do plano): a própria pasta de topo não entra na conta
+	before := t.removed
+	t.remove(p.root, e.Raw, "", fi)
+	if t.removed > before {
+		t.removed--
+	}
+}
+
+// removeOwnerDir apaga a pasta de UMA conta dentro de uma lixeira compartilhada, e a de cima só se ela ficar vazia. A de
+// cima é conferida pela identidade sem o ModTime (apagar a pasta de outra conta escolhida antes o muda); a da conta, por
+// inteiro. O apagar só desce no nome provado (onlyTop): o que mais houver ou surgir ali fica.
+func (p *Prepared) removeOwnerDir(e Entry, it *ItemResult, t *tally) {
+	fi, err := p.root.Lstat(e.Raw)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	// antes de esta execução tirar algo de lá, o ModTime também tem de ser o do plano (pasta recriada no mesmo inode)
+	if kindOf(fi) != "pasta" || e.top == nil || !p.deps.same()(fi, e.top) || (!p.emptied[e.Raw] && !fi.ModTime().Equal(e.top.ModTime())) || (t.rootKnown && !sameDev(fi, t.rootDev)) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	top, err := openVerified(p.deps, p.root, e.Raw, fi)
+	if err != nil {
+		if errors.Is(err, errChanged) {
+			skip(it, LeftChanged, nil)
+		} else {
+			skip(it, leftCode(err), err)
+		}
+		return
+	}
+	defer func() { _ = top.Close() }()
+	sfi, err := top.Lstat(e.Owner)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	if kindOf(sfi) != "pasta" || !p.deps.same()(sfi, e.ident) || !sfi.ModTime().Equal(e.ident.ModTime()) || statOwner(sfi) != statOwner(e.ident) || (t.rootKnown && !sameDev(sfi, t.rootDev)) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	if p.deps.afterProof != nil {
+		p.deps.afterProof()
+	}
+	t.onlyTop = e.Owner
+	if p.emptied == nil {
+		p.emptied = map[string]bool{}
+	}
+	p.emptied[e.Raw] = true
+	t.empty(top, "", 0)
+	if t.interrupted || len(t.left)+t.leftMore > 0 {
+		return
+	}
+	if _, err := top.Lstat(e.Owner); errors.Is(err, fs.ErrNotExist) && t.removed > 0 {
+		t.removed-- // como nas outras: Items conta o que havia DENTRO da pasta
+	}
+	_ = top.Close() // no Windows não se remove pasta aberta
+	// a de cima só sai se ficar vazia: com algo dentro o Remove falha, e isso não é falha do apagar
+	if now, err := p.root.Lstat(e.Raw); err == nil && kindOf(now) == "pasta" && p.deps.same()(now, e.top) {
+		*t.touched = true
+		if p.deps.rm(p.root, e.Raw) == nil {
+			*t.anyRemoved = true
+		}
+	}
+}
+
+// removeEmptyShared tira uma lixeira compartilhada que não tinha nada dentro. Nunca desce nela: se algo surgiu, o Remove
+// falha e tudo fica.
+func (p *Prepared) removeEmptyShared(e Entry, it *ItemResult, t *tally) {
+	fi, err := p.root.Lstat(e.Raw)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	if !e.emptyShared || kindOf(fi) != "pasta" || !p.deps.same()(fi, e.ident) || !fi.ModTime().Equal(e.ident.ModTime()) {
+		skip(it, LeftChanged, nil)
+		return
+	}
 	before := t.removed
 	t.remove(p.root, e.Raw, "", fi)
 	if t.removed > before {
@@ -670,7 +777,7 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
-	onlyTop     string // .Trash dividida: no primeiro nível só esta pasta é apagada (a do próprio usuário)
+	onlyTop     string // lixeira compartilhada: no primeiro nível só esta pasta é apagada
 	touched     *bool
 	anyRemoved  *bool
 }
@@ -718,6 +825,9 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		t.addLeft(rel+".", leftCode(err), err)
 	}
 	for _, n := range names {
+		if depth == 0 && t.onlyTop != "" && n != t.onlyTop {
+			continue // o resto da lixeira compartilhada não é deste item
+		}
 		if t.ctx.Err() != nil { // Ctrl+C é conferido a cada item
 			t.interrupted = true
 		}
@@ -732,8 +842,8 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 			}
 			continue
 		}
-		if depth == 0 && t.onlyTop != "" && (n != t.onlyTop || kindOf(fi) != "pasta") {
-			t.addLeft(rel+n, LeftGate, nil)
+		if depth == 0 && t.onlyTop != "" && kindOf(fi) != "pasta" {
+			t.addLeft(rel+n, LeftChanged, nil)
 			continue
 		}
 		if kindOf(fi) != "pasta" {

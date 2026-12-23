@@ -160,7 +160,7 @@ func TestApagarVolumeVirtualReal(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			v := volumeAt(t, mount)
-			p, err := Prepare(ctx, "darwin", realDeps(), v, Limits{}, nil)
+			p, err := Prepare(ctx, "darwin", realDeps(), v, Limits{}, nil, nil)
 			if err != nil {
 				t.Fatalf("Prepare: %v", err)
 			}
@@ -196,7 +196,7 @@ func TestApagarVolumeVirtualReal(t *testing.T) {
 
 			// um SEGUNDO volume no mesmo ponto de montagem entre o plano e o apagar: nada dele pode sair
 			writeAll(t, mount, trash)
-			p2, err := Prepare(ctx, "darwin", realDeps(), volumeAt(t, mount), Limits{}, nil)
+			p2, err := Prepare(ctx, "darwin", realDeps(), volumeAt(t, mount), Limits{}, nil, nil)
 			if err != nil {
 				t.Fatalf("Prepare 2: %v", err)
 			}

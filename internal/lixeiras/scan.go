@@ -7,7 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"sort"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/PiluTech/toolkit/internal/textsafe"
@@ -56,6 +56,8 @@ type Options struct {
 	GOOS     string
 	UID      int
 	UIDKnown bool
+	// SID é o identificador da conta no Windows ("" = desconhecido).
+	SID string
 }
 
 // ScanRoot lê a RAIZ de um volume já aberto (fsys é a raiz: o *os.Root na vida real, MapFS nos testes) e devolve as
@@ -86,15 +88,18 @@ func ScanRoot(ctx context.Context, fsys Tree, o Options) (RootScan, error) {
 		if !ok {
 			return true
 		}
-		e, err := scanEntry(ctx, fsys, d.Name(), spec, rootDev, rootKnown, o)
+		es, err := scanEntry(ctx, fsys, d.Name(), spec, rootDev, rootKnown, o)
 		if err != nil {
 			scanErr = err
 			return false
 		}
-		rs.Entries = append(rs.Entries, e)
+		rs.Entries = append(rs.Entries, es...)
 		return true
 	})
-	sort.Slice(rs.Entries, func(i, j int) bool { return rs.Entries[i].Raw < rs.Entries[j].Raw })
+	sort.Slice(rs.Entries, func(i, j int) bool {
+		a, b := rs.Entries[i], rs.Entries[j]
+		return a.Raw < b.Raw || (a.Raw == b.Raw && a.Sub < b.Sub)
+	})
 	if scanErr != nil {
 		return rs, scanErr
 	}
@@ -105,7 +110,7 @@ func ScanRoot(ctx context.Context, fsys Tree, o Options) (RootScan, error) {
 	if rs.Incomplete {
 		for i := range rs.Entries {
 			e := &rs.Entries[i]
-			e.Deletable, e.DefaultMarked, e.Why = false, false, WhyIncomplete
+			e.Deletable, e.DefaultMarked, e.Explicit, e.Why = false, false, false, WhyIncomplete
 		}
 	}
 	return rs, nil
@@ -153,103 +158,135 @@ func kindOf(fi fs.FileInfo) string {
 	return "outro"
 }
 
-func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev uint64, rootKnown bool, o Options) (Entry, error) {
+// scanEntry lê um nome da lista fechada. Devolve mais de uma entrada quando é uma lixeira dividida por conta.
+func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev uint64, rootKnown bool, o Options) ([]Entry, error) {
 	e := Entry{
 		Raw: name, Name: textsafe.Printable(name), Pattern: spec.Key,
 		Category: spec.Category, Origin: spec.Origin, // DefaultMarked nasce false: só decide() liga (retorno antecipado nunca sai marcado)
 	}
 	fi, err := fsys.Lstat(name)
 	if err != nil {
-		return fail(e, err), nil
+		return []Entry{fail(e, err)}, nil
 	}
 	e.Kind = kindOf(fi)
 	e.ident = fi
 	if e.Kind == "link" || e.Kind == "outro" {
 		e.State = StateIgnored // link ou especial no lugar da pasta: nunca seguido, nunca apagável
-		return e, nil
+		return []Entry{e}, nil
 	}
 	if (spec.WantDir && e.Kind != "pasta") || (!spec.WantDir && e.Kind != "arquivo") {
 		e.State = StateIgnored
-		return e, nil
+		return []Entry{e}, nil
 	}
 	if dev, ok := deviceOf(fi); ok && rootKnown && dev != rootDev {
 		e.State = StateIgnored // a própria entrada é outro ponto de montagem
 		e.OtherDevice = 1
-		return e, nil
+		return []Entry{e}, nil
 	}
 	e.State = StateOK
+	if spec.Key == ".Trash-<uid>" {
+		e.Owner = name[len(".trash-"):]
+	}
 	if e.Kind == "pasta" {
 		e.NoRead = fi.Mode().Perm()&0o444 == 0
 	}
-	handled := false
-	if e.Kind == "pasta" && e.NoRead && spec.Key == ".Trashes" && o.GOOS == "darwin" && o.UIDKnown {
+	a := o.account()
+	if e.Kind == "pasta" && e.NoRead && spec.Key == ".Trashes" && o.GOOS == "darwin" && o.UIDKnown && !a.root() {
 		// .Trashes com modo 1333 (o Finder): só a subpasta do próprio usuário deixa listar; o item passa a ser o CONTEÚDO dela
-		h, err := scanOwnTrashes(ctx, fsys, name, rootDev, rootKnown, o, &e)
+		handled, err := scanOwnTrashes(ctx, fsys, name, rootDev, rootKnown, o, &e)
 		if err != nil {
-			return e, err
+			return nil, err
 		}
-		handled = h
+		if handled {
+			decide(&e, spec, o)
+			return []Entry{e}, nil
+		}
 	}
-	switch {
-	case e.Kind == "arquivo":
+	if ambiguous[spec.Key] && e.Kind == "pasta" {
+		e.Evidence = trashEvidence(fsys, name, spec.Key)
+	}
+	if e.Kind == "pasta" && sharedPattern(spec.Key) {
+		es, done, err := scanSharedTrash(ctx, fsys, e, spec, rootDev, rootKnown, o)
+		if done || err != nil {
+			return es, err
+		}
+	}
+	if e.Kind == "arquivo" {
 		e.Items, e.Bytes = 1, fi.Size()
-	case handled:
-	default:
-		if err := walk(ctx, fsys, name, rootDev, rootKnown, o.Limits, &e); err != nil {
-			return e, err
-		}
+	} else if err := walk(ctx, fsys, name, rootDev, rootKnown, o.Limits, &e); err != nil {
+		return nil, err
 	}
-	if ambiguous[spec.Key] {
-		e.Evidence = e.State == StateOK && trashEvidence(fsys, name, spec.Key)
-	}
-	shared := ""
-	if sharedTrash(o.GOOS, spec.Key) && e.Kind == "pasta" {
-		shared = sharedTrashRefusal(fsys, name, o.UID, o.UIDKnown)
-	}
-	decide(&e, spec, o, shared)
-	return e, nil
+	decide(&e, spec, o)
+	return []Entry{e}, nil
 }
 
-// ownTrashUID: o nome é ".Trash-<uid>" e o uid é o do usuário que roda (sem zeros à esquerda, sem outra forma de escrever).
-func ownTrashUID(raw string, o Options) bool {
-	const p = ".trash-"
-	if !o.UIDKnown || len(raw) <= len(p) {
-		return false
+// scanSharedTrash divide a lixeira compartilhada por conta. done=false: não deu para dividir (a pasta não lista, ou está
+// vazia) e ela segue como uma entrada só.
+func scanSharedTrash(ctx context.Context, fsys Tree, top Entry, spec Spec, rootDev uint64, rootKnown bool, o Options) ([]Entry, bool, error) {
+	l, err := listShared(fsys, top.Raw, spec.Key)
+	if err != nil {
+		return nil, false, nil //nolint:nilerr // a pasta não lista: walk dá o estado (sem permissão ou erro)
 	}
-	return raw[len(p):] == strconv.Itoa(o.UID)
+	if len(l.owners) == 0 {
+		if !l.unproven && !l.junk {
+			top.emptyShared = true
+			decide(&top, spec, o)
+			return []Entry{top}, true, nil
+		}
+		top.State = StateOK
+		if err := walk(ctx, fsys, top.Raw, rootDev, rootKnown, o.Limits, &top); err != nil {
+			return nil, true, err
+		}
+		if top.State == StateOK {
+			top.Deletable, top.Why = false, WhyUnproven
+		}
+		return []Entry{top}, true, nil
+	}
+	peers := strings.Join(l.owners, ",")
+	var out []Entry
+	for _, owner := range l.owners {
+		e, err := scanOwner(ctx, fsys, top, owner, rootDev, rootKnown, o)
+		if err != nil {
+			return nil, true, err
+		}
+		e.Evidence, e.Stays, e.peers = top.Evidence, l.unproven, peers
+		decide(&e, spec, o)
+		out = append(out, e)
+	}
+	return out, true, nil
 }
 
 // ambiguous são os nomes que também aparecem como pasta comum de usuário: só valem como lixeira com prova no conteúdo.
 var ambiguous = map[string]bool{"RECYCLER": true, "RECYCLED": true, ".Trash": true}
 
-// decide fixa Deletable, DefaultMarked e Why. A classificação manda primeiro (só mostrar nunca apaga); depois o estado da
-// leitura, o volume, e o que há dentro: outro ponto de montagem impede apagar a pasta por INTEIRO. Link, ponto de reanálise e
-// item especial dentro NÃO impedem mais (PR 2): o apagar é item a item e remove o próprio link, sem seguir. Nunca vem marcada
-// o que não é apagável.
-func decide(e *Entry, spec Spec, o Options, shared string) {
+// decide fixa Deletable, DefaultMarked, Explicit e Why. A classificação manda primeiro (só mostrar nunca apaga); depois o
+// estado da leitura, o volume, e o que há dentro: outro ponto de montagem impede apagar a pasta por INTEIRO. Link, ponto de
+// reanálise e item especial dentro NÃO impedem (o apagar é item a item e remove o próprio link, sem seguir). Lixeira só vem
+// marcada quando é da conta atual; a que não é (ou não dá para provar) só sai por escolha explícita.
+func decide(e *Entry, spec Spec, o Options) {
+	a := o.account()
+	mine := a.owns(spec.Key, e.Owner) || (e.emptyShared && a.sameSystem(spec.Origin) && !a.root() && (a.uidKnown || a.sid != ""))
+	e.foreign = spec.Category == CatTrash && !mine
 	e.Deletable = spec.Deletable
 	switch {
 	case !spec.Deletable:
 		// só mostrar: sem ressalva a explicar
-	case shared == WhyOtherUser:
-		// antes do estado: a pasta do outro costuma nem ser legível, e o motivo que importa é de quem ela é
-		e.Deletable, e.Why = false, WhyOtherUser
 	case e.State != StateOK || e.Unreadable > 0:
 		e.Deletable, e.Why = false, WhyState
 	case o.ReadOnly:
 		e.Deletable, e.Why = false, WhyReadOnly
 	case e.OtherDevice > 0:
 		e.Deletable, e.Why = false, WhyOtherDevice
-	case spec.Key == ".Trash-<uid>" && o.GOOS == "linux" && !ownTrashUID(e.Raw, o):
-		e.Deletable, e.Why = false, WhyOtherUser // a lixeira de outro usuário não é nossa
-	case shared != "":
-		e.Deletable, e.Why = false, shared
 	case e.Truncated:
 		e.Deletable, e.Why = false, WhyTruncated // leitura cortada (MaxItems/MaxDepth): o que há dentro não foi visto por inteiro
 	}
 	e.DefaultMarked = spec.DefaultMarked && e.Deletable
 	if e.DefaultMarked && ambiguous[spec.Key] && !e.Evidence {
 		e.DefaultMarked, e.Why = false, WhyNoEvidence
+		return
+	}
+	if e.DefaultMarked && e.foreign {
+		e.DefaultMarked, e.Explicit, e.Why = false, true, WhyForeign
 	}
 }
 
@@ -329,14 +366,19 @@ func alnum(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// sidName: S-1-5-<números e hífens> (o identificador de segurança do Windows que dá nome à pasta de cada usuário).
+// sidName: S-1-<autoridade>-<números e hífens> (o identificador de segurança do Windows que dá nome à pasta de cada conta:
+// S-1-5-21-... para contas locais e de domínio, S-1-12-1-... para contas da nuvem).
 func sidName(n string) bool {
-	const p = "S-1-5-"
+	const p = "S-1-"
 	if len(n) <= len(p) || n[:len(p)] != p {
 		return false
 	}
-	for i := len(p); i < len(n); i++ {
-		if (n[i] < '0' || n[i] > '9') && n[i] != '-' {
+	parts := strings.Split(n[len(p):], "-")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, s := range parts {
+		if !digits(s) {
 			return false
 		}
 	}

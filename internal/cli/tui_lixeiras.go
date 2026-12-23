@@ -208,7 +208,7 @@ func (d Deps) lixPrepareBy(ctx context.Context, v lixeiras.Volume, want func(lix
 	if d.Lixeiras.PrepareBy != nil {
 		return d.Lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want)
 	}
-	return lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want)
+	return lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want, nil)
 }
 
 // Execute faz o que a CLI faz depois da confirmação: abre o volume (identidade no descritor e reconsulta ao sistema), lê o

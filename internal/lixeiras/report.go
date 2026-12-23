@@ -119,7 +119,7 @@ func entryLine(e Entry, l diagfmt.Lang) string {
 	}
 	what := fmt.Sprintf("%s · %s", categoryText(e.Category, l), originText(e.Origin))
 	state := entryState(e, l)
-	return fmt.Sprintf("%s  [%s]%s%s", e.Name, what, size, state)
+	return fmt.Sprintf("%s  [%s]%s%s", ItemName(e), what, size, state)
 }
 
 // entryState é o porquê (com " · " na frente) de uma entrada não vir marcada ou não ser apagável; "" = sem ressalva.
@@ -130,8 +130,8 @@ func entryState(e Entry, l diagfmt.Lang) string {
 	case e.State == StateIgnored:
 		k := kindText(e.Kind, l)
 		state = " · " + fmt.Sprintf(T("é %s e não o esperado: não é lido nem apagado", "is a %s, not what is expected: not read, not deleted", "es %s y no lo esperado: no se lee ni se borra"), k)
-	case e.Why == WhyOtherUser:
-		state = " · " + whyText(e.Why, l) // a pasta do outro costuma nem ser legível: o motivo que importa é de quem ela é
+	case e.Explicit:
+		state = " · " + foreignText(e, l)
 	case e.State == StateNoPerm && e.NoRead:
 		state = " · " + T("a pasta não tem leitura (modo 1333, assim o Finder cria): não dá para ler o tamanho",
 			"the folder has no read bit (mode 1333, how Finder creates it): its size cannot be read",
@@ -151,7 +151,20 @@ func entryState(e Entry, l diagfmt.Lang) string {
 	case !e.DefaultMarked:
 		state = " · " + T("desmarcada por padrão", "unchecked by default", "desmarcada por defecto")
 	}
+	if e.Stays {
+		state += " · " + T("o que está solto em "+e.Name+" e não é de uma conta fica", "what is loose in "+e.Name+" and belongs to no account stays", "lo que está suelto en "+e.Name+" y no es de ninguna cuenta se queda")
+	}
 	return state
+}
+
+// foreignText explica um item que só entra por escolha explícita.
+func foreignText(e Entry, l diagfmt.Lang) string {
+	T := func(pt, en, es string) string { return diagfmt.T(l, pt, en, es) }
+	if e.Owner == "" {
+		return T("não dá para provar de quem é: só por escolha explícita", "no way to prove whose it is: only by explicit choice", "no se puede probar de quién es: solo por elección explícita")
+	}
+	id := textsafe.Line(e.Owner)
+	return fmt.Sprintf(T("id %s, de outra conta ou computador: só por escolha explícita", "id %s, from another account or computer: only by explicit choice", "id %s, de otra cuenta u ordenador: solo por elección explícita"), id)
 }
 
 // EntryNote é entryState sem o " · " da frente, para as telas: o motivo de a entrada não vir marcada ou não ser apagável.
@@ -164,10 +177,10 @@ func whyText(why string, l diagfmt.Lang) string {
 	switch why {
 	case WhyOtherDevice:
 		return T("há outro ponto de montagem dentro: não dá para apagar a pasta por inteiro", "there is another mount point inside: the folder cannot be deleted as a whole", "hay otro punto de montaje dentro: no se puede borrar la carpeta entera")
-	case WhyOtherUser:
-		return T("é ou tem lixeira de outro usuário: não é apagada", "is or holds another user's trash: not deleted", "es o contiene la papelera de otro usuario: no se borra")
+	case WhyForeign:
+		return T("de outra conta ou computador: só por escolha explícita", "from another account or computer: only by explicit choice", "de otra cuenta u ordenador: solo por elección explícita")
 	case WhyUnproven:
-		return T("não dá para provar que tudo dentro é seu: não é apagada", "cannot prove that everything inside is yours: not deleted", "no se puede probar que todo lo que hay dentro es suyo: no se borra")
+		return T("não dá para provar de quem é o que há dentro: não é apagada", "cannot prove whose the contents are: not deleted", "no se puede probar de quién es lo que hay dentro: no se borra")
 	case WhyIncomplete:
 		return T("a leitura da raiz não terminou: nada é apagável", "reading the root did not finish: nothing can be deleted", "la lectura de la raíz no terminó: no se puede borrar nada")
 	case WhyTruncated:
@@ -290,9 +303,13 @@ func noteText(code string, l diagfmt.Lang) string {
 	case NoteHasNotFollows:
 		return T("Há links ou pontos de reanálise dentro: são contados e nunca seguidos; ao apagar, só o próprio link sai.", "There are links or reparse points inside: counted and never followed; when deleting, only the link itself goes.", "Hay enlaces o puntos de reanálisis dentro: se cuentan y nunca se siguen; al borrar, solo sale el propio enlace.")
 	case NoteTrashesOwn:
-		return T("O .Trashes (modo 1333) não deixa listar, mas a subpasta do seu usuário (.Trashes/<uid>) deixa: o item é o CONTEÚDO dela, e é só isso que se apaga. Existem outras subpastas, de outros usuários, que o toolkit não vê nem apaga.",
-			"The .Trashes folder (mode 1333) cannot be listed, but your own user's subfolder (.Trashes/<uid>) can: the item is its CONTENTS, and that is all that gets deleted. Other subfolders, of other users, exist that the toolkit neither sees nor deletes.",
-			"La carpeta .Trashes (modo 1333) no se puede listar, pero la subcarpeta de su usuario (.Trashes/<uid>) sí: el elemento es su CONTENIDO, y solo eso se borra. Existen otras subcarpetas, de otros usuarios, que el toolkit ni ve ni borra.")
+		return T("O .Trashes (modo 1333) não deixa listar, mas a subpasta do seu usuário (.Trashes/<uid>) deixa: o item é o CONTEÚDO dela, e é só isso que se apaga. Existem outras subpastas, de outras contas ou computadores, que o toolkit não vê nem apaga.",
+			"The .Trashes folder (mode 1333) cannot be listed, but your own user's subfolder (.Trashes/<uid>) can: the item is its CONTENTS, and that is all that gets deleted. Other subfolders, from other accounts or computers, exist that the toolkit neither sees nor deletes.",
+			"La carpeta .Trashes (modo 1333) no se puede listar, pero la subcarpeta de su usuario (.Trashes/<uid>) sí: el elemento es su CONTENIDO, y solo eso se borra. Existen otras subcarpetas, de otras cuentas u ordenadores, que el toolkit ni ve ni borra.")
+	case NoteOwners:
+		return T("Há lixeiras separadas por conta. Só vem marcada a pasta com o id da conta que roda o toolkit, e o mesmo id se repete entre computadores (501 no macOS e 1000 no Linux são o primeiro usuário): confira antes de apagar. As de outras contas ou computadores só saem por escolha explícita.",
+			"There are trash folders split by account. Only the folder with the id of the account running the toolkit comes marked, and the same id repeats across computers (501 on macOS and 1000 on Linux are the first user): check before deleting. Those from other accounts or computers only go by explicit choice.",
+			"Hay papeleras separadas por cuenta. Solo viene marcada la carpeta con el id de la cuenta que ejecuta el toolkit, y el mismo id se repite entre ordenadores (501 en macOS y 1000 en Linux son el primer usuario): compruebe antes de borrar. Las de otras cuentas u ordenadores solo se borran por elección explícita.")
 	case NoteHasOtherDev:
 		return T("Há outro ponto de montagem dentro: ignorado, e a pasta não é apagável por inteiro.", "There is another mount point inside: ignored, and the folder cannot be deleted as a whole.", "Hay otro punto de montaje dentro: ignorado y la carpeta no se puede borrar entera.")
 	case NoteIdentityLost:

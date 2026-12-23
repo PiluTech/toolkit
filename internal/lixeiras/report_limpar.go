@@ -35,14 +35,6 @@ func UndoWarning(l diagfmt.Lang) string {
 	return diagfmt.T(l, "Não há como desfazer.", "There is no undo.", "No hay forma de deshacer.")
 }
 
-// trashesWholeNote avisa que o .Trashes legível (exFAT/FAT, sem o modo 1333 do Finder) é apagado por inteiro e que isso inclui
-// as pastas de outros usuários do Mac que usaram o disco.
-func trashesWholeNote(l diagfmt.Lang) string {
-	return diagfmt.T(l, "O .Trashes inteiro sai, e isso inclui as pastas de outros usuários do Mac que usaram este disco.",
-		"The whole .Trashes goes, and that includes the folders of other Mac users who used this disk.",
-		"Todo el .Trashes se borra, y eso incluye las carpetas de otros usuarios del Mac que usaron este disco.")
-}
-
 // PlanText mostra o que SERÁ apagado num volume: pasta, sistema de origem, itens e tamanho.
 func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	T := func(pt, en, es string) string { return diagfmt.T(l, pt, en, es) }
@@ -60,15 +52,21 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	fmt.Fprintf(&b, "  %s\n", T("Será apagado de vez (não vai para outra lixeira):", "Will be deleted for good (it does not go to another trash):", "Se borrará definitivamente (no va a otra papelera):"))
 	var n int
 	var bytes int64
-	other, trashesWhole := false, false
+	other := false
+	foreign, ids := 0, []string{}
 	for _, e := range items {
-		trashesWhole = trashesWhole || (e.Pattern == ".Trashes" && e.Sub == "")
-		name := e.Name
+		name := ItemName(e)
 		extra := ""
-		if e.Sub != "" {
-			name = textsafe.Printable(e.Sub)
+		if e.OtherSubs {
 			extra = " · " + T("só o conteúdo", "contents only", "solo el contenido")
-			other = other || e.OtherSubs
+			other = true
+		}
+		if e.Explicit {
+			foreign++
+			extra += " · " + T("outra conta ou computador", "other account or computer", "otra cuenta u ordenador")
+			if e.Owner != "" && !strings.Contains(", "+strings.Join(ids, ", ")+",", ", "+textsafe.Line(e.Owner)+",") {
+				ids = append(ids, textsafe.Line(e.Owner))
+			}
 		}
 		size := ""
 		if e.Items > 0 {
@@ -86,8 +84,12 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	if other {
 		fmt.Fprintf(&b, "  » %s\n", noteText(NoteTrashesOwn, l))
 	}
-	if trashesWhole {
-		fmt.Fprintf(&b, "  » %s\n", trashesWholeNote(l))
+	if foreign > 0 {
+		who := T("sem id", "no id", "sin id")
+		if len(ids) > 0 {
+			who = "id " + strings.Join(ids, ", ")
+		}
+		fmt.Fprintf(&b, "  ! "+T("Atenção: %d de outras contas ou computadores (%s), por escolha sua.", "Warning: %d from other accounts or computers (%s), chosen by you.", "Atención: %d de otras cuentas u ordenadores (%s), elegidos por usted.")+"\n", foreign, who)
 	}
 	fmt.Fprintf(&b, "  ! %s\n", UndoWarning(l))
 	return b.String()
@@ -230,11 +232,12 @@ func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
 			continue
 		}
 		reason := whyText(e.Why, l)
-		if e.Why != WhyOtherUser && (e.State == StateNoPerm || e.State == StateError) {
+		if e.State == StateNoPerm || e.State == StateError {
 			reason = diagfmt.T(l, "não foi lida por inteiro", "was not read in full", "no se leyó por completo")
 		}
-		lines = append(lines, fmt.Sprintf("%s: %s", e.Name, reason))
-		blocking = true
+		lines = append(lines, fmt.Sprintf("%s: %s", ItemName(e), reason))
+		// a pasta de outra conta que não se lê não é algo que se pediu para apagar
+		blocking = blocking || !(e.foreign && e.Owner != "")
 	}
 	for _, n := range vr.Notes {
 		switch n.Code {

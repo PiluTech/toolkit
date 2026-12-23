@@ -16,6 +16,7 @@ const (
 	NoteNoPermOp      = "sem-permissao-operacao" // EPERM fora do macOS: atributo imutável, ACL ou proteção do sistema
 	NoteTrashesNoRead = "trashes-sem-leitura"    // pasta sem bit de leitura (.Trashes do Finder, 1333)
 	NoteTrashesOwn    = "trashes-proprio"        // .Trashes (1333): só a subpasta do próprio usuário é lida e apagada
+	NoteOwners        = "contas"                 // há lixeiras separadas por conta
 	NoteTruncated     = "truncado"
 	NoteNone          = "nada"
 	NoteOpenFailed    = "nao-abriu"
@@ -113,14 +114,14 @@ func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim 
 		scan = d.scanRoot
 	}
 	uid, uidKnown := d.uid()
-	rs, err := scan(ctx, NewRootTreeAt(root, v.Mount), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim, GOOS: goos, UID: uid, UIDKnown: uidKnown})
+	rs, err := scan(ctx, NewRootTreeAt(root, v.Mount), Options{Fold: v.CaseFold, ReadOnly: ro, Limits: lim, GOOS: goos, UID: uid, UIDKnown: uidKnown, SID: d.sid()})
 	vr.Entries = append(vr.Entries, rs.Entries...)
 	if err != nil { // contexto cancelado ou prazo: o que veio é parcial
 		rs.Incomplete = true
 		rs.Err = errText(err)
 		for i := range vr.Entries {
 			e := &vr.Entries[i]
-			e.Deletable, e.DefaultMarked, e.Why = false, false, WhyIncomplete
+			e.Deletable, e.DefaultMarked, e.Explicit, e.Why = false, false, false, WhyIncomplete
 		}
 	}
 	if rs.Incomplete {
@@ -133,12 +134,19 @@ func readVolume(ctx context.Context, goos string, d Deps, vr *VolumeReport, lim 
 	}
 	var trunc, links, other, own bool
 	for _, e := range vr.Entries {
-		own = own || (e.Sub != "" && e.OtherSubs)
+		own = own || e.OtherSubs
 		trunc = trunc || e.Truncated
 		links = links || e.NotFollowed > 0
 		other = other || e.OtherDevice > 0
 	}
 	vr.Notes = append(vr.Notes, permNotes(goos, vr.Entries)...)
+	accounts := false
+	for _, e := range vr.Entries {
+		accounts = accounts || (e.Category == CatTrash && (e.Owner != "" || e.Explicit))
+	}
+	if accounts {
+		vr.Notes = append(vr.Notes, Note{Code: NoteOwners})
+	}
 	if own {
 		vr.Notes = append(vr.Notes, Note{Code: NoteTrashesOwn})
 	}

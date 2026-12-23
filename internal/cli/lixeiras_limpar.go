@@ -58,7 +58,7 @@ func (d Deps) lixPrepare(ctx context.Context, v lixeiras.Volume, incl map[string
 	if d.Lixeiras.Prepare != nil {
 		return d.Lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl)
 	}
-	return lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl)
+	return lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl, nil)
 }
 
 type limparVolumeOut struct {

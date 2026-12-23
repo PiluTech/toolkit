@@ -57,7 +57,7 @@ func hasLeft(it ItemResult, code string) bool {
 func TestInodeReaproveitadoPastaDeTopoLink(t *testing.T) {
 	f := newVolFixture(t)
 	check := f.sentinels(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	p := f.prepare(t)
 	f.deps.sameFile = alwaysSame
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
@@ -75,7 +75,7 @@ func TestInodeReaproveitadoPastaDeTopoLink(t *testing.T) {
 
 func TestInodeReaproveitadoPastaDeTopoRecriada(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	p := f.prepare(t)
 	f.deps.sameFile = alwaysSame
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
@@ -93,7 +93,7 @@ func TestInodeReaproveitadoPastaDeTopoRecriada(t *testing.T) {
 // Pasta de topo trocada DEPOIS do plano e ANTES da abertura, com o inode "reaproveitado": o ModTime do plano não bate.
 func TestInodeReaproveitadoPastaDeTopoRecriadaAntesDeAbrir(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	p := f.prepare(t)
 	f.deps.sameFile = alwaysSame
 	p.deps = f.deps
@@ -106,36 +106,36 @@ func TestInodeReaproveitadoPastaDeTopoRecriadaAntesDeAbrir(t *testing.T) {
 
 func TestInodeReaproveitadoSubpastaLink(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a/x", "x")
 	p := f.prepare(t)
 	f.deps.sameFile = alwaysSame
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name == "a" {
-			_ = os.RemoveAll(f.path("$RECYCLE.BIN/S-1/a"))
-			f.put(t, "$RECYCLE.BIN/S-1/alvo/protegido", "p")
-			_ = os.Symlink("alvo", f.path("$RECYCLE.BIN/S-1/a"))
+			_ = os.RemoveAll(f.path("$RECYCLE.BIN/S-1-5-21-1/a"))
+			f.put(t, "$RECYCLE.BIN/S-1-5-21-1/alvo/protegido", "p")
+			_ = os.Symlink("alvo", f.path("$RECYCLE.BIN/S-1-5-21-1/a"))
 		}
 	}
 	p.deps = f.deps
 	res := p.Execute(context.Background())
-	if !hasLeft(res.Items[0], LeftChanged) || !exists(f.path("$RECYCLE.BIN/S-1/alvo/protegido")) {
+	if !hasLeft(res.Items[0], LeftChanged) || !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/alvo/protegido")) {
 		t.Fatalf("res = %+v", res.Items[0])
 	}
 }
 
 func TestInodeReaproveitadoSubpastaRecriada(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a/x", "x")
 	p := f.prepare(t)
 	f.deps.sameFile = alwaysSame
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name == "a" {
-			f.swapDir(t, "$RECYCLE.BIN/S-1/a")
+			f.swapDir(t, "$RECYCLE.BIN/S-1-5-21-1/a")
 		}
 	}
 	p.deps = f.deps
 	res := p.Execute(context.Background())
-	if !hasLeft(res.Items[0], LeftChanged) || !exists(f.path("$RECYCLE.BIN/S-1/a/novo")) {
+	if !hasLeft(res.Items[0], LeftChanged) || !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/a/novo")) {
 		t.Fatalf("res = %+v", res.Items[0])
 	}
 }
@@ -197,7 +197,7 @@ func TestInodeReaproveitadoArquivoDaLista(t *testing.T) {
 func TestModTimeNaoMudaPeloProprioPrograma(t *testing.T) {
 	f := newVolFixture(t)
 	for i := 0; i < 20; i++ {
-		f.put(t, "$RECYCLE.BIN/S-1/d"+strconv.Itoa(i)+"/e/x", "x")
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/d"+strconv.Itoa(i)+"/e/x", "x")
 	}
 	p := f.prepare(t)
 	res := p.Execute(context.Background())

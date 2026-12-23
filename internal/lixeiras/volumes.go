@@ -24,6 +24,8 @@ type Deps struct {
 	Now          func() time.Time
 	// UID é o uid de quem roda o toolkit (nil = os.Getuid; Windows não tem: sem uid nada é "do próprio usuário").
 	UID func() (int, bool)
+	// SID é o identificador da conta no Windows (nil = os/user; fora do Windows não há).
+	SID func() (string, bool)
 
 	allowImages bool
 	// remove e free são os ganchos de teste do apagar (nil = Root.Remove e o espaço livre do sistema): o teste conta as chamadas
@@ -37,7 +39,7 @@ type Deps struct {
 	sameFile func(a, b fs.FileInfo) bool
 	// afterProof roda entre a prova de dono de uma lixeira compartilhada e a leitura dos nomes dela (só teste).
 	afterProof func()
-	scanRoot func(ctx context.Context, t Tree, o Options) (RootScan, error)
+	scanRoot   func(ctx context.Context, t Tree, o Options) (RootScan, error)
 }
 
 func (d Deps) readFile(p string) ([]byte, error) {
