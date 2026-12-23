@@ -168,7 +168,8 @@ var errnoName = regexp.MustCompile(`^E[A-Z0-9]+$`)
 // constantes de erro e as chamadas de leitura que o pacote já usa.
 var sysAllowed = map[string]map[string]bool{
 	"syscall": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Errno": true, "Win32FileAttributeData": true,
-		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
+		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "OpenCurrentProcessToken": true, // SID da própria conta
+		"Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
 	"golang.org/x/sys/unix": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Stat": true, "Lstat": true, "Fstat": true, "Errno": true},
 	"golang.org/x/sys/windows": {"Handle": true, "Errno": true, "GetFinalPathNameByHandle": true, "UTF16ToString": true,
 		"UTF16PtrFromString": true, "GetDiskFreeSpaceEx": true, "VOLUME_NAME_GUID": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},

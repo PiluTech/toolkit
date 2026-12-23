@@ -17,8 +17,9 @@ func TestMarkable(t *testing.T) {
 		"lixeira ambígua sem prova": {Entry{Deletable: true, Category: CatTrash}, false}, // não vem marcada
 		"nao apagavel":              {Entry{DefaultMarked: true, Category: CatTrash}, false},
 		"so mostrar":                {Entry{Deletable: true, Category: CatShowOnly}, false},
-		"subpasta propria vazia":    {Entry{Deletable: true, DefaultMarked: true, Sub: ".Trashes/501"}, false},
-		"subpasta propria cheia":    {Entry{Deletable: true, DefaultMarked: true, Sub: ".Trashes/501", Items: 2}, true},
+		"subpasta propria vazia":    {Entry{Deletable: true, DefaultMarked: true, Sub: ".Trashes/501", OtherSubs: true}, false},
+		"subpasta propria cheia":    {Entry{Deletable: true, DefaultMarked: true, Sub: ".Trashes/501", OtherSubs: true, Items: 2}, true},
+		"de outra conta":            {Entry{Deletable: true, Explicit: true, Category: CatTrash}, true},
 	}
 	for name, c := range cases {
 		if got := Markable(c.e); got != c.want {

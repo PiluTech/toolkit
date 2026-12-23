@@ -53,7 +53,6 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	var n int
 	var bytes int64
 	other := false
-	foreign, ids := 0, []string{}
 	for _, e := range items {
 		name := ItemName(e)
 		extra := ""
@@ -62,11 +61,7 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 			other = true
 		}
 		if e.Explicit {
-			foreign++
 			extra += " · " + T("outra conta ou computador", "other account or computer", "otra cuenta u ordenador")
-			if e.Owner != "" && !strings.Contains(", "+strings.Join(ids, ", ")+",", ", "+textsafe.Line(e.Owner)+",") {
-				ids = append(ids, textsafe.Line(e.Owner))
-			}
 		}
 		size := ""
 		if e.Items > 0 {
@@ -84,12 +79,8 @@ func PlanText(v Volume, items []Entry, l diagfmt.Lang) string {
 	if other {
 		fmt.Fprintf(&b, "  » %s\n", noteText(NoteTrashesOwn, l))
 	}
-	if foreign > 0 {
-		who := T("sem id", "no id", "sin id")
-		if len(ids) > 0 {
-			who = "id " + strings.Join(ids, ", ")
-		}
-		fmt.Fprintf(&b, "  ! "+T("Atenção: %d de outras contas ou computadores (%s), por escolha sua.", "Warning: %d from other accounts or computers (%s), chosen by you.", "Atención: %d de otras cuentas u ordenadores (%s), elegidos por usted.")+"\n", foreign, who)
+	if s := OthersText(items, l); s != "" {
+		fmt.Fprintf(&b, "  ! %s\n", s)
 	}
 	fmt.Fprintf(&b, "  ! %s\n", UndoWarning(l))
 	return b.String()
@@ -249,4 +240,28 @@ func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
 		}
 	}
 	return lines, blocking
+}
+
+// OthersText diz quantos dos itens são de outra conta ou computador e de que id ("" = nenhum). Vai no plano e na confirmação.
+func OthersText(items []Entry, l diagfmt.Lang) string {
+	T := func(pt, en, es string) string { return diagfmt.T(l, pt, en, es) }
+	n, ids, seen := 0, []string{}, map[string]bool{}
+	for _, e := range items {
+		if !e.Explicit {
+			continue
+		}
+		n++
+		if e.Owner != "" && !seen[e.Owner] {
+			seen[e.Owner] = true
+			ids = append(ids, textsafe.Line(e.Owner))
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	who := T("sem id", "no id", "sin id")
+	if len(ids) > 0 {
+		who = "id " + strings.Join(ids, ", ")
+	}
+	return fmt.Sprintf(T("Atenção: %d de outras contas ou computadores (%s), por escolha sua.", "Warning: %d from other accounts or computers (%s), chosen by you.", "Atención: %d de otras cuentas u ordenadores (%s), elegidos por usted."), n, who)
 }

@@ -45,6 +45,7 @@ type LixEntry struct {
 	Truncated bool   // "pelo menos"
 	Marked    bool   // vem marcada por padrão (lixeira)
 	Markable  bool   // dá para marcar
+	Explicit  bool   // de outra conta ou computador: só marcada uma a uma, e a marca não sobrevive a uma nova leitura
 	Note      string // por que não dá para marcar (ou a ressalva), vazio = nenhuma
 }
 
@@ -83,6 +84,7 @@ type LixPlan struct {
 	Volume  string // nome do disco, para o título
 	Token   string
 	TokenOK bool
+	Others  string // quantas são de outra conta ou computador e de que id (vazio = nenhuma)
 }
 
 // LixResult é o que o apagar fez, já resumido.
@@ -348,11 +350,12 @@ func (t *LixTab) onLoaded(m lixLoadedMsg) {
 			cur[k] = true
 			if !t.seen[k] {
 				t.seen[k] = true
-				if e.Marked && e.Markable {
+				if e.Marked && e.Markable && !e.Explicit {
 					t.marked[k] = true
 				}
 			}
-			if !e.Markable {
+			// escolha de outra conta não passa de uma leitura para a outra: o disco no mesmo ponto pode ser outro
+			if !e.Markable || e.Explicit {
 				delete(t.marked, k)
 			}
 		}
@@ -503,6 +506,7 @@ func (t *LixTab) buildConfirm() *Confirm {
 	c.Summary = fmt.Sprintf(t.tr("%s: %d pasta(s), %d itens, %s. Não há como desfazer.", "%s: %d folder(s), %d items, %s. There is no undo.", "%s: %d carpeta(s), %d elementos, %s. No hay forma de deshacer."),
 		textsafe.Line(p.Volume), p.Entries, p.Items, diagfmt.Bytes(p.Bytes, false, t.lang))
 	c.Text = p.Text
+	c.Warn = p.Others
 	return c
 }
 
@@ -627,7 +631,7 @@ func (t *LixTab) markWhere(v LixVolume, f func(LixEntry) bool) {
 	for _, e := range v.Entries {
 		kk := t.mkey(v.ID, e.ID)
 		delete(t.marked, kk)
-		if e.Markable && f(e) {
+		if e.Markable && !e.Explicit && f(e) {
 			t.marked[kk] = true
 		}
 	}
@@ -775,7 +779,7 @@ func (t *LixTab) HelpKeys() []KeyDef {
 		navDef("Enter", "", t.tr("abre o disco sob o cursor (os apagados são recusados, com o motivo).", "opens the disk under the cursor (dimmed ones are refused, with the reason).", "abre el disco bajo el cursor (los atenuados se rechazan, con el motivo).")),
 		act("espaço").says(t.tr("marca ou desmarca a pasta (o que só é mostrado não marca).", "marks or unmarks the folder (show-only items cannot be marked).", "marca o desmarca la carpeta (lo que solo se muestra no se marca).")),
 		act("b").says(t.tr("marca só as lixeiras (o que vem marcado por padrão).", "marks only the trash folders (what comes marked by default).", "marca solo las papeleras (lo que viene marcado por defecto).")),
-		act("t").says(t.tr("marca tudo o que dá para marcar, restos de sistema inclusive.", "marks everything that can be marked, system leftovers included.", "marca todo lo que se puede marcar, restos del sistema incluidos.")),
+		act("t").says(t.tr("marca tudo o que dá para marcar, restos de sistema inclusive; o que é de outra conta ou computador só se marca um a um.", "marks everything that can be marked, system leftovers included; what belongs to another account or computer is only marked one by one.", "marca todo lo que se puede marcar, restos del sistema incluidos; lo de otra cuenta u ordenador solo se marca uno a uno.")),
 		act("p").says(t.tr("mostra o plano do que está marcado, sem apagar nada.", "shows the plan of what is marked, deleting nothing.", "muestra el plan de lo marcado, sin borrar nada.")),
 		act("r").says(t.tr("abre a confirmação: apagar de vez exige digitar o nome do disco e Enter. Não há como desfazer.", "opens the confirmation: deleting for good requires typing the disk name and Enter. There is no undo.", "abre la confirmación: borrar definitivamente exige escribir el nombre del disco y Enter. No hay forma de deshacer.")),
 		act("c").says(t.tr("lê os discos de novo.", "reads the disks again.", "lee los discos de nuevo.")),
@@ -1035,7 +1039,7 @@ func (t *LixTab) entriesLines(w, h int) []string {
 		if s := t.size(e.Items, e.Bytes, e.Truncated); s != "" {
 			line += " · " + s
 		}
-		if !e.Markable && e.Note != "" && !narrow {
+		if (!e.Markable || e.Explicit) && e.Note != "" && !narrow {
 			line += " · " + e.Note
 		}
 		out = append(out, clip(line, w))

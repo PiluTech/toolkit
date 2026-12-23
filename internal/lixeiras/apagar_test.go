@@ -626,7 +626,7 @@ func TestSameSelectionPercebePastaRecriadaComOMesmoInode(t *testing.T) {
 
 func TestSubpastaVaziaNaoEntraNoPlano(t *testing.T) {
 	es := []Entry{{Raw: ".Trashes", Sub: ".Trashes/501", OtherSubs: true, Deletable: true, DefaultMarked: true, Items: 0}, {Raw: ".Trashes", Sub: ".Trashes/501", OtherSubs: true, Deletable: true, DefaultMarked: true, Items: 2}}
-	if got := Select(es, nil); len(got) != 1 || got[0].Items != 2 {
+	if got := Select(es, nil, nil); len(got) != 1 || got[0].Items != 2 {
 		t.Errorf("Select = %+v", got)
 	}
 }

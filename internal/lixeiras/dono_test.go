@@ -93,7 +93,7 @@ func TestItemDeOutraContaTemTamanhoEId(t *testing.T) {
 	if len(es) != 2 || es[1].Owner != "502" || es[1].Items != 2 || es[1].Bytes != 2 {
 		t.Fatalf("%+v", es)
 	}
-	if !Markable(es[1]) || len(Select(es, nil)) != 1 {
+	if !Markable(es[1]) || len(Select(es, nil, nil)) != 1 {
 		t.Errorf("marcável só por escolha: %+v", es[1])
 	}
 	note := EntryNote(es[1], diagfmt.PT)

@@ -24,7 +24,7 @@ func lixTUIDeps(t *testing.T, lang string) (Deps, *fakePrep, *[]func(lixeiras.En
 	fp.result = &lixeiras.Result{Volume: lixReport().Volumes[0].Volume, Items: []lixeiras.ItemResult{{Name: "$RECYCLE.BIN", Status: lixeiras.StatusDone, RemovedItems: 3, RemovedBytes: 1010}},
 		RemovedItems: 3, RemovedBytes: 1010, FreeBefore: 1_000_000_000, FreeAfter: 3_000_000_000, Measured: true}
 	var wants []func(lixeiras.Entry) bool
-	deps.Lixeiras.PrepareBy = func(_ context.Context, _ string, _ lixeiras.Deps, _ lixeiras.Volume, _ lixeiras.Limits, want func(lixeiras.Entry) bool) (LixPrepared, error) {
+	deps.Lixeiras.PrepareBy = func(_ context.Context, _ string, _ lixeiras.Deps, _ lixeiras.Volume, _ lixeiras.Limits, want func(lixeiras.Entry) bool, _ map[string]bool) (LixPrepared, error) {
 		wants = append(wants, want)
 		return fp, nil
 	}
@@ -142,7 +142,7 @@ func TestLixBackendPlanoMudouMostraDeNovoAteTresVezes(t *testing.T) {
 
 func TestLixBackendDiscoQueSaiViraErrLixGone(t *testing.T) {
 	deps, _, _ := lixTUIDeps(t, "")
-	deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
+	deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool, map[string]bool) (LixPrepared, error) {
 		return nil, lixeiras.ErrGone
 	}
 	be := &lixBackend{deps: deps, lang: deps.diagLang()}

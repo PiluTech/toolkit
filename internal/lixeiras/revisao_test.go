@@ -24,15 +24,15 @@ var (
 // Item 3: outro ponto de montagem ou link dentro = não apagável por inteiro, com o motivo, e nunca marcada.
 func TestScanOutroPontoImpedeELinkNao(t *testing.T) {
 	m := fstest.MapFS{
-		".":                   {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes":            {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes/501":        {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes/501/mnt":    {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 9}},
-		"$RECYCLE.BIN":        {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".":                           {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes":                    {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes/501":                {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes/501/mnt":            {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 9}},
+		"$RECYCLE.BIN":                {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
 		"$RECYCLE.BIN/S-1-5-21-1":     {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
 		"$RECYCLE.BIN/S-1-5-21-1/lnk": {Mode: fs.ModeSymlink, Data: []byte("/"), Sys: fakeSys{dev: 7}},
-		".Trash-1000":         {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trash-1000/files/a": {Data: []byte("x"), Sys: fakeSys{dev: 7}},
+		".Trash-1000":                 {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trash-1000/files/a":         {Data: []byte("x"), Sys: fakeSys{dev: 7}},
 	}
 	es := scan(t, m, Options{GOOS: "windows", SID: "S-1-5-21-1", Fold: true})
 	if e := byName(es, ".Trashes"); e.Deletable || e.DefaultMarked || e.Why != WhyOtherDevice || e.OtherDevice != 1 {

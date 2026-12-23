@@ -288,8 +288,9 @@ func SelectBy(es []Entry, want func(Entry) bool) []Entry {
 
 // Select escolhe, entre as entradas lidas, o que o apagar leva: o que vem marcado E é apagável, mais os restos de sistema
 // pedidos por --incluir (também só se apagáveis). Nome ambíguo sem prova nunca vem marcado, então nunca entra.
-func Select(es []Entry, include map[string]bool) []Entry {
-	return SelectBy(es, includeWant(include, nil))
+// chosen leva os itens de outra conta ou computador nomeados pela pessoa (EntryKey); sem ele, nenhum entra.
+func Select(es []Entry, include, chosen map[string]bool) []Entry {
+	return SelectBy(es, includeWant(include, chosen))
 }
 
 func includeWant(include, chosen map[string]bool) func(Entry) bool {

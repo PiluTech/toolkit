@@ -28,6 +28,7 @@ type limparFlags struct {
 	sim     bool
 	volume  string
 	incluir []string
+	outra   []string // itens de outra conta ou computador, um nome por vez
 }
 
 func newLimparCmd(deps Deps) *cobra.Command {
@@ -47,25 +48,28 @@ func newLimparCmd(deps Deps) *cobra.Command {
 	c.Flags().BoolVar(&f.sim, "sim", false, h.flagSim)
 	c.Flags().StringVar(&f.volume, "volume", "", h.flagVolume)
 	c.Flags().StringArrayVar(&f.incluir, "incluir", nil, h.flagIncluir)
+	c.Flags().StringArrayVar(&f.outra, "outra-conta", nil, h.flagOutra)
 	return c
 }
 
-func (d Deps) lixPrepare(ctx context.Context, v lixeiras.Volume, incl map[string]bool) (LixPrepared, error) {
+func (d Deps) lixPrepare(ctx context.Context, v lixeiras.Volume, incl, chosen map[string]bool) (LixPrepared, error) {
 	ld := d.Lixeiras.Deps
 	if ld.Runner == nil {
 		ld.Runner = d.runner()
 	}
 	if d.Lixeiras.Prepare != nil {
-		return d.Lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl)
+		return d.Lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl, chosen)
 	}
-	return lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl, nil)
+	return lixeiras.Prepare(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, incl, chosen)
 }
 
 type limparVolumeOut struct {
 	Volume lixeiras.Volume  `json:"volume"`
 	Plan   []lixeiras.Entry `json:"plan"`
-	Result *lixeiras.Result `json:"result,omitempty"`
-	Err    string           `json:"err,omitempty"`
+	// LeftOut: itens de outra conta ou computador que ficaram fora (só saem nomeados com --outra-conta).
+	LeftOut []lixeiras.Entry `json:"left_out,omitempty"`
+	Result  *lixeiras.Result `json:"result,omitempty"`
+	Err     string           `json:"err,omitempty"`
 	// Blocked: por que algo NÃO pode ser apagado neste volume (recusa, leitura incompleta, lixeira bloqueada, NTFS no macOS...)
 	Blocked []string `json:"blocked,omitempty"`
 }
@@ -88,6 +92,9 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 			return errors.New(includeMsg(ie, lang))
 		}
 		return err
+	}
+	if len(f.outra) > 0 && f.volume == "" {
+		return errors.New(T("--outra-conta só vale junto de --volume (o item é de um volume)", "--outra-conta only works together with --volume (the item belongs to one volume)", "--outra-conta solo vale junto con --volume (el elemento es de un volumen)"))
 	}
 	if !f.dryRun && !f.sim && !deps.interactive() {
 		return errors.New(T("sem terminal para confirmar: nada foi apagado. Use --volume <ponto> --sim, ou --dry-run para só ver o plano", "no terminal to confirm: nothing was deleted. Use --volume <mount> --sim, or --dry-run to only see the plan", "sin terminal para confirmar: no se borró nada. Use --volume <punto> --sim, o --dry-run para solo ver el plan"))
@@ -139,15 +146,20 @@ func runLimpar(ctx context.Context, out, errOut io.Writer, deps Deps, f limparFl
 			}
 			continue
 		}
-		sel := lixeiras.Select(vr.Entries, incl)
-		vo := limparVolumeOut{Volume: vr.Volume, Plan: sel, Blocked: lines}
+		chosen, err := chooseOthers(vr.Entries, f.outra, lang)
+		if err != nil {
+			return err // antes de preparar qualquer coisa: nada foi apagado
+		}
+		sel := lixeiras.Select(vr.Entries, incl, chosen)
+		vo := limparVolumeOut{Volume: vr.Volume, Plan: sel, Blocked: lines, LeftOut: leftOut(vr.Entries, chosen)}
 		if len(sel) == 0 {
-			if len(lines) > 0 {
+			printLeftOut(planOut, deps.GOOS, vr.Volume, vo.LeftOut, lang)
+			if len(lines) > 0 || len(vo.LeftOut) > 0 && f.json {
 				outs = append(outs, vo)
 			}
 			continue
 		}
-		err := limparVolume(ctx, planOut, errOut, in, deps, f, lang, vr.Volume, cands, incl, sel, &vo)
+		err = limparVolume(ctx, planOut, errOut, in, deps, f, lang, vr.Volume, cands, incl, chosen, sel, &vo)
 		if err != nil {
 			vo.Err = textsafe.Line(err.Error())
 			failed = append(failed, volumeLabel(vr.Volume))
@@ -198,15 +210,81 @@ func includeMsg(e *lixeiras.IncludeError, l diagfmt.Lang) string {
 	case "so-mostrar":
 		return fmt.Sprintf(T("--incluir %q: é só para mostrar e nunca é apagado", "--incluir %q: it is show-only and never deleted", "--incluir %q: es solo para mostrar y nunca se borra"), n)
 	case "lixeira":
-		return fmt.Sprintf(T("--incluir %q: lixeira não se inclui (as marcadas já entram; sem prova no conteúdo nunca)", "--incluir %q: trash folders are not included (marked ones already are; without proof in the contents, never)", "--incluir %q: las papeleras no se incluyen (las marcadas ya entran; sin prueba en el contenido, nunca)"), n)
+		return fmt.Sprintf(T("--incluir %q: lixeira não se inclui: a da conta atual já entra; a de outra conta ou computador se nomeia com --outra-conta; sem prova no conteúdo, nunca", "--incluir %q: trash folders are not included: the current account's already is; another account's or computer's is named with --outra-conta; without proof in the contents, never", "--incluir %q: las papeleras no se incluyen: la de la cuenta actual ya entra; la de otra cuenta u ordenador se nombra con --outra-conta; sin prueba en el contenido, nunca"), n)
 	}
 	return fmt.Sprintf(T("--incluir %q: não é um resto de sistema da lista (%s)", "--incluir %q: not a system leftover from the list (%s)", "--incluir %q: no es un resto del sistema de la lista (%s)"), n, strings.Join(lixeiras.IncludeNames(), ", "))
 }
 
+// others devolve os itens do volume que só saem por escolha explícita e podem sair.
+func others(entries []lixeiras.Entry) []lixeiras.Entry {
+	var out []lixeiras.Entry
+	for _, e := range entries {
+		if e.Explicit && lixeiras.Markable(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// chooseOthers traduz os --outra-conta (nome EXATO, como o plano mostra) para as chaves escolhidas. Nome que não bate com
+// nenhum item é erro: a pessoa acha que escolheu algo que não está lá.
+func chooseOthers(entries []lixeiras.Entry, names []string, l diagfmt.Lang) (map[string]bool, error) {
+	chosen := map[string]bool{}
+	for _, n := range names {
+		found := false
+		var have []string
+		for _, e := range others(entries) {
+			have = append(have, lixeiras.ItemName(e))
+			if lixeiras.ItemName(e) == n {
+				chosen[lixeiras.EntryKey(e)], found = true, true
+			}
+		}
+		if !found {
+			list := strings.Join(have, ", ")
+			if list == "" {
+				list = "-"
+			}
+			return nil, fmt.Errorf(diagfmt.T(l, "--outra-conta %q: não há item de outra conta com esse nome neste volume (há: %s); nada foi apagado", "--outra-conta %q: no item from another account has that name on this volume (there are: %s); nothing was deleted", "--outra-conta %q: no hay un elemento de otra cuenta con ese nombre en este volumen (hay: %s); no se borró nada"), textsafe.Line(n), list)
+		}
+	}
+	return chosen, nil
+}
+
+func leftOut(entries []lixeiras.Entry, chosen map[string]bool) []lixeiras.Entry {
+	var out []lixeiras.Entry
+	for _, e := range others(entries) {
+		if !chosen[lixeiras.EntryKey(e)] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// printLeftOut mostra o que ficou fora e o que digitar para incluir cada item.
+func printLeftOut(w io.Writer, goos string, v lixeiras.Volume, items []lixeiras.Entry, l diagfmt.Lang) {
+	if len(items) == 0 {
+		return
+	}
+	// no sh, o $ de $RECYCLE.BIN precisa de aspas simples; o cmd do Windows as levaria ao pé da letra
+	arg := func(s string) string {
+		s = textsafe.Line(s)
+		if goos != "windows" && strings.ContainsAny(s, "$ ") {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+		return s
+	}
+	_, _ = fmt.Fprintf(w, "\n%s\n", diagfmt.T(l, "Ficam fora (outra conta ou computador):", "Left out (another account or computer):", "Quedan fuera (otra cuenta u ordenador):"))
+	for _, e := range items {
+		_, _ = fmt.Fprintf(w, "   - %s · %d %s · %s\n     %s --volume %s --outra-conta %s\n", textsafe.Line(lixeiras.ItemName(e)), e.Items, diagfmt.T(l, "itens", "items", "elementos"),
+			diagfmt.Bytes(uint64(max(e.Bytes, 0)), false, l), diagfmt.T(l, "para incluir:", "to include:", "para incluir:"), arg(v.Mount), arg(lixeiras.ItemName(e)))
+	}
+}
+
 // limparVolume mostra, confirma e apaga UM volume.
-func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Reader, deps Deps, f limparFlags, lang diagfmt.Lang, v lixeiras.Volume, cands []lixeiras.Volume, incl map[string]bool, shown []lixeiras.Entry, vo *limparVolumeOut) error {
+func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Reader, deps Deps, f limparFlags, lang diagfmt.Lang, v lixeiras.Volume, cands []lixeiras.Volume, incl, chosen map[string]bool, shown []lixeiras.Entry, vo *limparVolumeOut) error {
 	T := func(pt, en, es string) string { return diagfmt.T(lang, pt, en, es) }
 	_, _ = fmt.Fprint(planOut, textsafe.Multiline(lixeiras.PlanText(v, shown, lang)))
+	printLeftOut(planOut, deps.GOOS, v, vo.LeftOut, lang)
 	if f.dryRun {
 		_, _ = fmt.Fprintln(planOut, T("\n--dry-run: nada foi apagado.", "\n--dry-run: nothing was deleted.", "\n--dry-run: no se borró nada."))
 		return nil
@@ -231,7 +309,7 @@ func limparVolume(ctx context.Context, planOut, errOut io.Writer, in *bufio.Read
 		return err
 	}
 	pctx, cancel := context.WithTimeout(ctx, lixeirasTimeout)
-	p, err := deps.lixPrepare(pctx, v, incl)
+	p, err := deps.lixPrepare(pctx, v, incl, chosen)
 	cancel()
 	// explain troca o erro cru por uma frase: Ctrl+C antes de apagar e consulta que falhou não são "o disco saiu"
 	explain := func(err error) error {

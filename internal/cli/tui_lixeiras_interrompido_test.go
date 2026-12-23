@@ -15,7 +15,7 @@ func TestLixBackendExecuteCanceladoNaPreparacaoNaoDizQueODiscoSaiu(t *testing.T)
 	for _, prepErr := range []error{fmt.Errorf("x: %w", lixeiras.ErrIdentity), fmt.Errorf("x: %w", context.Canceled), nil} {
 		deps, fp, _ := lixTUIDeps(t, "")
 		ctx, cancel := context.WithCancel(context.Background())
-		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
+		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool, map[string]bool) (LixPrepared, error) {
 			cancel()
 			if prepErr != nil {
 				return nil, prepErr
@@ -37,7 +37,7 @@ func TestLixBackendExecuteCanceladoNaPreparacaoNaoDizQueODiscoSaiu(t *testing.T)
 func TestLixBackendExecuteConsultaQueFalhaOuEstouraOPrazo(t *testing.T) {
 	for _, prepErr := range []error{fmt.Errorf("x: %w", lixeiras.ErrQuery), fmt.Errorf("x: %w", context.DeadlineExceeded)} {
 		deps, _, _ := lixTUIDeps(t, "")
-		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool) (LixPrepared, error) {
+		deps.Lixeiras.PrepareBy = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, func(lixeiras.Entry) bool, map[string]bool) (LixPrepared, error) {
 			return nil, prepErr
 		}
 		be := &lixBackend{deps: deps, lang: deps.diagLang()}
