@@ -19,14 +19,15 @@ import (
 //
 //   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto (única exceção: no Windows a pasta sai
 //     pelo caminho obtido do handle da raiz, rmdir_windows.go; trocada uma pasta do meio nessa janela, o máximo que sai é uma
-//     pasta VAZIA de mesmo nome). Cada pasta é aberta como uma raiz própria
+//     pasta VAZIA de mesmo nome, que pode ser fora do disco se a pasta do meio virar junção). Cada pasta é aberta como uma raiz própria
 //     (openVerified, que usa os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
 //     apagam os nomes de UM componente, cada um depois do seu Lstat. O os.Root impede sair do volume, mas SEGUE link que fica
 //     dentro dele: por isso um link trocado no lugar de uma pasta é pego pelo SameFile, nunca seguido.
 //   - Link simbólico, junção e ponto de reanálise: remove-se o próprio link. Outro dispositivo dentro: não desce, não apaga.
 //   - Antes de CADA pasta de topo: a identidade do volume é conferida de novo (st_dev/serial da raiz aberta e a reconsulta ao
 //     sistema com UUID) e o portão (volumeGate/entryGate) é refeito, sem confiar em Entry.Deletable.
-//   - Nunca eleva e nunca muda permissão ou atributo. O que o sistema recusar fica no relatório, com o motivo.
+//   - Nunca eleva. O toolkit não muda permissão nem atributo; o que o sistema recusar fica no relatório, com o motivo. Limite:
+//     no Windows, o Remove do Go em FAT/exFAT tira o somente leitura antes de apagar (docs/lixeiras.md, "Como apaga", 5).
 
 // Códigos de ItemResult.Status.
 const (

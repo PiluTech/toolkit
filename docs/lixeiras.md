@@ -280,11 +280,12 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
    conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
    **Pasta só sai por remoção que só aceita pasta** (`unlinkat` com `AT_REMOVEDIR`; no Windows, o handle do item conferido como pasta):
-   um arquivo posto no lugar dela depois da prova fica, e o relatório diz "mudou". Vale para a pasta de topo, a de cima e a da conta, a
+   um arquivo posto no lugar dela depois da prova fica, e o relatório diz "mudou" (menos na pasta de cima da conta: o erro da
+   remoção dela é ignorado, o arquivo fica e o item sai como `apagado`). A remoção só de pasta vale para a pasta de topo, a de cima e a da conta, a
    `$RECYCLE.BIN` sem pasta de SID e cada subpasta. No Windows em FAT/exFAT, pasta somente leitura cai no `Remove` do `os.Root` depois de
    provada como pasta (A VERIFICAR em VM). **Exceção ao "nunca por caminho":** no Windows, a remoção de pasta usa o caminho obtido do
-   handle da raiz aberta (GUID do volume); se uma pasta intermediária for trocada nessa janela, o máximo que sai é uma pasta **vazia** de
-   mesmo nome.
+   handle da raiz aberta (GUID do volume). **Pior caso:** se uma pasta do meio virar junção nessa janela, sai uma pasta **vazia** de
+   mesmo nome, que pode estar **fora do disco**.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
@@ -305,6 +306,10 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
    fica no relatório. NTFS no macOS e volume somente leitura: recusa com motivo. **Somente leitura do Windows:** decidido **não** abrir
    exceção neste PR; o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
+   **Limite conhecido (Windows em FAT/exFAT; lido no código do Go 1.27.5, não testado):** o `Remove` do `os.Root` tira o atributo
+   somente leitura antes de apagar. Se o apagar falha depois (pasta que não está vazia, como a de cima com a de outra conta dentro),
+   o item fica **sem** o atributo. Vale para arquivo e para a pasta somente leitura que cai nesse `Remove` (item 1); nesse caminho,
+   um arquivo posto no lugar da pasta depois da prova também sairia.
 6. **Falha no meio:** segue nos outros itens; relatório do que saiu e do que ficou; código de saída ≠ 0. Arquivo que sumiu antes do
    `Remove` (FAT/exFAT apagam o `._x` junto com o `x`) não é falha.
 

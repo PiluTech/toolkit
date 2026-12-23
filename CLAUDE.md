@@ -43,7 +43,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 **Lixeiras (`internal/lixeiras`)**
 - Só volumes externos provados; na dúvida, recusa. Nunca o disco do sistema nem outro volume do mesmo disco físico.
 - A lista de nomes é fechada (`classify.go`). `System Volume Information`, `lost+found` e `FOUND.nnn` só aparecem, nunca são apagados.
-- Nunca seguir link nem reparse point. Só `apagar.go` remove, item a item pelo `os.Root`, reconferindo a identidade.
+- Nunca seguir link nem reparse point. Só `apagar.go` decide o que sai, item a item, reconferindo a identidade: arquivo e link pelo `os.Root`; pasta por `rmdir_unix.go`/`rmdir_windows.go`, que só tiram pasta vazia (no Windows, por caminho).
 - Lista incompleta (erro, corte ou prazo) não tem nada apagável, e pasta cortada ou não lida também não: não se apaga o que não foi visto.
 - Outro ponto de montagem ou dispositivo dentro da pasta nunca é atravessado nem apagado.
 - Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). 
