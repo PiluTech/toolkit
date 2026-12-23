@@ -16,7 +16,7 @@ UPDATE_GOLDEN=1 go test ./internal/tui/   # regera os goldens; revise o diff
 go run ./cmd/toolkit <comando> --dry-run
 ```
 
-`check.sh` e `ci.sh` são comandos pesados: passam pela vaga de build da máquina (instrução local do agente). Antes de entregar: `check.sh` verde; se a mudança toca release, bootstraps, workflows, ícone ou dependências, também o `ci.sh`.
+`check.sh` e `ci.sh` são comandos pesados: passam pela vaga de build da máquina (instrução local do agente). Enquanto trabalha, `check.sh`; antes de entregar qualquer PR de código, o `ci.sh` completo uma vez.
 
 - Release, build de distribuição, assinatura/notarização, CI completo e testes demorados rodam no GitHub Actions (grátis em repo público); no Mac fica só a validação rápida antes do push e o que exige a máquina (ícone, permissão, olho humano).
 
@@ -28,7 +28,6 @@ O CI (`.github/workflows/ci.yml`) roda o `ci.sh` em todo PR e push na main, em u
 - Faça só o que foi pedido; o resto que notar vai listado no fim.
 - Comentário de outro agente é opinião: confira no código antes de aceitar ou de parar.
 - Diga o tempo previsto antes de tarefa longa.
-- Modelo: Sonnet com esforço médio para código; esforço baixo para tarefa curta que se confere na hora; Opus para arquitetura, risco e problema aberto; Fable só para desenho de tela.
 - Revisão segue o `REVIEW.md`.
 
 ## Travas
@@ -37,28 +36,41 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 
 **Máquina de desenvolvimento e testes**
 - Nunca executar instaladores, winget, dism, apt ou reboot de verdade na máquina de desenvolvimento: usar o `exec.Runner` mockado (`internal/exec/exectest`) ou `--dry-run`.
-- O limpador de lixeiras nunca apaga nada em disco real nos testes, só em volume virtual criado pelo próprio teste (`TOOLKIT_REAL_VOLUME_TEST=1`, macOS, fora do sandbox).
-
-- Brecha de teste nunca entra no que é distribuído: nada de modo "permitir local" no download nem gancho de ambiente no `unix.sh`, porque quem usa poderia ser induzido a ligar.
+- O limpador de lixeiras nunca apaga nada em disco real nos testes: só em pasta temporária ou volume virtual criados pelo próprio teste; nunca um disco real da máquina (volume virtual: `TOOLKIT_REAL_VOLUME_TEST=1`, macOS, fora do sandbox).
+- Teste nunca usa rede real: release e download falsos (`downloadtest`, cliente falso).
+- Brecha de teste nunca entra no que é distribuído: nada de modo "permitir local" no download. O único gancho de ambiente de teste nos bootstraps é `TOOLKIT_RELEASE_BASE` (avisa em stderr); não crie outro, porque quem usa poderia ser induzido a ligar.
 
 **Lixeiras (`internal/lixeiras`)**
 - Só volumes externos provados; na dúvida, recusa. Nunca o disco do sistema nem outro volume do mesmo disco físico.
 - A lista de nomes é fechada (`classify.go`). `System Volume Information`, `lost+found` e `FOUND.nnn` só aparecem, nunca são apagados.
 - Nunca seguir link nem reparse point. Só `apagar.go` remove, item a item pelo `os.Root`, reconferindo a identidade.
+- Lista incompleta (erro, corte ou prazo) não tem nada apagável, e pasta cortada ou não lida também não: não se apaga o que não foi visto.
+- Outro ponto de montagem ou dispositivo dentro da pasta nunca é atravessado nem apagado.
+- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`); no Linux, só a `.Trash-<uid>` do próprio usuário.
+- Recusa imagem de disco, partição EFI/Recovery/reservada e volume sem UUID.
+- Só apaga depois da confirmação digitada com o nome do volume; `--sim` só junto de `--volume`, e sem terminal nem `--sim` recusa. Plano que mudou é mostrado de novo (com `--sim`, recusa).
 
 **Privilégio e mudanças no sistema**
 - O toolkit nunca se eleva sozinho e nunca pede senha: confere antes e recusa. Elevação só no comando que precisa.
 - Leitura vai com `ReadOnly: true` e sem `Elevate`. O `--dry-run` falha fechado.
 - Toda mudança mostra o plano antes e pede confirmação; o que tem backup grava antes de escrever; se o estado mudou depois do plano, recusa.
 - Gerenciadores: nunca `pacman -Sy` (atualização parcial quebra o sistema); nunca `--ignore-security-hash` (o hash é a garantia do pacote); o brew nunca roda como root (ele próprio não suporta).
+- Receitas: sem registrar a retomada não reinicia; só reinicia com `--yes` ou confirmação; no mesmo boot nada avança; etapa interrompida só repete se tiver `check`, uma vez.
 - `toolkit update` e o aviso de versão nunca usam sudo; hosts em lista fechada, para um redirecionamento não trocar o binário; a consulta passiva não envia token (não precisa dele).
 - Retomada no Linux roda como root: um binário ou caminho que o usuário consiga trocar vira escalada de privilégio, então valide caminhos e donos antes de qualquer mudança (`ErrUnsafeRootPath`, `ErrBinaryMismatch`).
 - Privacidade, apps nativos, animações e USB só mudam o que está no catálogo fechado (lista no código); animações só em `HKCU`, para não mexer na máquina inteira.
-- Desfazer do USB restaura exatamente o snapshot; sem snapshot íntegro não escreve nada, e nunca apaga `Restrictions` às cegas (pode deixar a máquina sem teclado).
+- USB só aplica se a prova pela árvore PnP mostrar teclado, mouse, disco e demais essenciais ainda permitidos; sem prova, ou com teclado/mouse/HID desmarcado, recusa (a máquina ficaria inutilizável).
+- USB: a tarefa de reversão é criada e CONFERIDA antes de gravar qualquer chave; antes dela, o backup é gravado e relido. Falha no meio restaura na hora; se a restauração falhar, tarefa e backup ficam.
+- USB: recusa edição Home e política que já exista em `Restrictions`; nunca escreve `DenyUnspecified`, `DenyDeviceIDs` nem regra retroativa.
+- Desfazer do USB restaura exatamente o snapshot; sem snapshot íntegro, ou com valor alterado por fora, não escreve nada, e nunca apaga `Restrictions` às cegas (pode deixar a máquina sem teclado).
 - `toolkit usb` é experimental e nunca rodou em máquina real; nada se aplica por padrão.
 
 **Rede e download**
 - Nada de download sem SHA-256 e nenhum `curl | bash` de terceiros. Nada que contorne licenciamento.
+- Valor de catálogo e receita é validado antes de virar comando: nome e versão nunca começam com `-`, `args` vêm sempre depois do arquivo (senão viram opção do instalador).
+- Bootstraps: sem hash ou com hash divergente não instalam nada; só no PATH do usuário, nunca `sudo` nem administrador; nunca abrem a TUI em CI.
+- `release.sh` só compila com árvore limpa e tag em HEAD (o binário leva esse commit), e só apaga `--out` se for subpasta do repositório.
+- Todo texto de fora passa pela limpeza antes de ir à tela, na TUI e na CLI (`textsafe` e `printable`): escape de terminal pode forjar o plano mostrado.
 - Análise de rede é só leitura: sem varredura (`nmcli --rescan no`), sem ler senha. IP público e portal cativo só sob pedido, com URL informada pela pessoa: nunca embutir serviço padrão.
 
 **Logs e relatórios**
@@ -86,7 +98,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - `sudo -n` sem credencial é `ErrNotElevated`, não travamento esperando senha.
 - `os.SameFile` sozinho não prova identidade (ext4 reaproveita inode): use `openVerified`.
 - `os.Root` segue link que fica dentro dele: abra cada pasta como raiz própria.
-- TUI: texto de fora passa por `textsafe`; letra nova entra primeiro em `keys.go`; um só relógio de quadros (`Theme.Tick()`), nunca tick por seção.
+- TUI: letra nova entra primeiro em `keys.go`; um só relógio de quadros (`Theme.Tick()`), nunca tick por seção.
 - Arquivos em LF (`.gitattributes`); o shellcheck tem de ser o de `tools.sha256`, senão o CI reprova.
 - Toolchain do `go.mod`; subir de versão costuma ser exigência do `govulncheck`.
 

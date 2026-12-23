@@ -26,9 +26,9 @@ O código está na fase 1 (esqueleto). Os passos de catálogo e receitas abaixo 
 
 ## Código
 
-- Antes de abrir o PR: `scripts/check.sh` (gofmt, go vet nos 3 SOs, golangci-lint, go test e bootstraps).
-  Se a mudança toca release, bootstraps, workflows, ícone ou dependências, rode também `scripts/ci.sh`
-  (o gate completo do CI).
+- Enquanto trabalha, `scripts/check.sh` (gofmt, go vet nos 3 SOs, golangci-lint, go test e bootstraps).
+  Antes de abrir um PR de código, `scripts/ci.sh` completo uma vez (o gate do CI: inclui cross-compile dos
+  6 alvos).
 - Testes nunca executam instalador, gerenciador de pacotes ou reboot: use o `Runner` falso de
   `internal/exec/exectest`.
 - Dependência nova só com justificativa no PR, versão exata no `go.mod` e `go.sum` commitado.
