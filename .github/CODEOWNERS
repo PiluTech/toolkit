@@ -6,5 +6,7 @@
 /docs/release.md      @PiluVitu
 /scripts/check-workflows*.sh @PiluVitu
 /scripts/ci.sh        @PiluVitu
+/scripts/check.sh     @PiluVitu
+/scripts/check_test.sh @PiluVitu
 /scripts/instalar-ferramentas*.sh @PiluVitu
 /tools.sha256         @PiluVitu

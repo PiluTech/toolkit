@@ -3,7 +3,7 @@
 Ordem combinada com o Paulo; um PR por vez, com revisão (Lupa/Crivo).
 
 1. **PR 5c: Planner e Runner reais** (a TUI passa a executar): feito (`docs/tui.md`).
-2. **`toolkit update`**: feito (`CLAUDE.md`, pacote `internal/update`). **Aviso de versão nova**: feito (PR empilhado
+2. **`toolkit update`**: feito (`docs/referencia/distribuicao.md`, pacote `internal/update`). **Aviso de versão nova**: feito (PR empilhado
    no `toolkit update`; 1 consulta/dia, cache em `os.UserCacheDir()/toolkit`, desligável, nunca bloqueia; `u` na
    TUI abre as notas). Detalhes em `docs/tui.md`.
 3. **Ícone** "Porca de comando" (variante A): **feito** (README, `assets/icon/`, PNG gerados do SVG por

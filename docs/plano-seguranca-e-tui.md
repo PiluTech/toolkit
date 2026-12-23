@@ -477,7 +477,7 @@ Regras da skill respeitadas: nada de sondar produção, nada de gastar cota de A
 
 ## Ordem dos PRs
 
-Continuação da numeração dos PRs de produto (o último documentado é o PR8 da fase 2; estes são os próximos de segurança/TUI, numerados aqui como proposta). Cada PR é pequeno, com TUI, testes, docs (este documento e o `CLAUDE.md`), `scripts/ci.sh` verde, `security-audit` em modo guia e revisão de PR.
+Continuação da numeração dos PRs de produto (o último documentado é o PR8 da fase 2; estes são os próximos de segurança/TUI, numerados aqui como proposta). Cada PR é pequeno, com TUI, testes, docs (este documento e, só se mudar comando, regra ou armadilha, o `CLAUDE.md`), `scripts/ci.sh` verde, `security-audit` em modo guia e revisão de PR.
 
 | PR | Escopo | Depende de | Risco | Critério de pronto |
 |---|---|---|---|---|
