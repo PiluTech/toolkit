@@ -46,7 +46,8 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - Nunca seguir link nem reparse point. Só `apagar.go` remove, item a item pelo `os.Root`, reconferindo a identidade.
 - Lista incompleta (erro, corte ou prazo) não tem nada apagável, e pasta cortada ou não lida também não: não se apaga o que não foi visto.
 - Outro ponto de montagem ou dispositivo dentro da pasta nunca é atravessado nem apagado.
-- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). No Linux, a `.Trash-<uid>` só do próprio usuário é apagável, e a `.Trash` só quando tudo no primeiro nível é a pasta do próprio uid (na dúvida ou sem ler, recusa); o apagar refaz a prova no disco.
+- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). 
+- Nunca marcar sozinho lixeira que não é da conta atual: `.Trash`, `.Trashes`, `$RECYCLE.BIN` e `RECYCLER` se separam por uid/SID; a de outra conta, de outro sistema ou vista como root só sai por escolha (`--outra-conta` ou espaço, um a um). O uid se repete entre computadores, então o texto não promete "é sua". Sem prova do dono, recusa; o apagar refaz a prova.
 - Recusa imagem de disco, partição EFI/Recovery/reservada e volume sem UUID.
 - Só apaga depois da confirmação digitada com o nome do volume; `--sim` só junto de `--volume`, e sem terminal nem `--sim` recusa. Plano que mudou é mostrado de novo (com `--sim`, recusa).
 
