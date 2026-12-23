@@ -42,6 +42,8 @@ need 'TF_BUILD' 'nao abrir em Azure Pipelines'
 need 'toolkit tui' 'dica de como abrir depois'
 need '& [$]Exe tui' 'abrir pelo caminho completo instalado'
 
+grep -q 'TOOLKIT_RELEASE_BASE' "$f" && fail "o script distribuido nao pode ler TOOLKIT_RELEASE_BASE"
+need 'function Get-ReleaseBase' 'base da release fixa numa funcao (o win_test.ps1 a troca numa copia)'
 deny '\bexit\b' "'exit' fecharia o terminal de quem usa irm | iex"
 deny 'Invoke-Expression|\biex\b' 'avaliar texto baixado'
 deny "'Machine'|ProgramData|RunAs|-Verb" 'caminho de administrador'

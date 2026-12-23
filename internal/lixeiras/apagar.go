@@ -608,6 +608,16 @@ func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
 		}
 		return
 	}
+	if sharedTrash(p.goos, e.Pattern) {
+		// a prova é refeita no descritor aberto, antes do primeiro Remove, sem confiar na leitura
+		uid, known := p.deps.uid()
+		if why := sharedTrashRefusal(NewRootTree(sub), ".", uid, known); why != "" {
+			_ = sub.Close()
+			skip(it, LeftGate, gate("há pasta de outro usuário, ou algo que não dá para provar que é seu"))
+			return
+		}
+		t.onlyTop = strconv.Itoa(uid) // o que surgir depois da prova fica (e a .Trash, não vazia, também)
+	}
 	t.empty(sub, "", 0)
 	_ = sub.Close() // antes de remover a própria pasta (no Windows não se remove pasta aberta)
 	if t.interrupted || len(t.left)+t.leftMore > 0 {
@@ -657,6 +667,7 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
+	onlyTop     string // .Trash dividida: no primeiro nível só esta pasta é apagada (a do próprio usuário)
 	touched     *bool
 	anyRemoved  *bool
 }
@@ -716,6 +727,10 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 			if !errors.Is(err, fs.ErrNotExist) {
 				t.addLeft(rel+n, LeftError, err)
 			}
+			continue
+		}
+		if depth == 0 && t.onlyTop != "" && (n != t.onlyTop || kindOf(fi) != "pasta") {
+			t.addLeft(rel+n, LeftGate, nil)
 			continue
 		}
 		if kindOf(fi) != "pasta" {

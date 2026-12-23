@@ -99,6 +99,13 @@ function Start-ToolkitTui {
     }
 }
 
+# De onde baixar. Sem nenhum gancho de ambiente: o win_test.ps1 troca esta funcao numa COPIA do script.
+function Get-ReleaseBase {
+    param([string]$Version)
+    if (-not $Version -or $Version -eq 'latest') { return 'https://github.com/PiluTech/toolkit/releases/latest/download' }
+    return "https://github.com/PiluTech/toolkit/releases/download/$Version"
+}
+
 function Install-Toolkit {
     param([switch]$DryRun, [switch]$NoLaunch, [string]$Version)
     Set-StrictMode -Version Latest
@@ -118,18 +125,12 @@ function Install-Toolkit {
     }
     $asset = "toolkit_windows_$arch.exe"
 
-    # TOOLKIT_RELEASE_BASE existe so para testes locais.
     $version = $Version
-    if ($env:TOOLKIT_RELEASE_BASE) {
-        $base = $env:TOOLKIT_RELEASE_BASE.TrimEnd('/')
-        Write-Warning "toolkit: usando TOOLKIT_RELEASE_BASE=$base (so para testes)"
-    } elseif (-not $version -or $version -eq 'latest') {
-        $base = 'https://github.com/PiluTech/toolkit/releases/latest/download'
-    } else {
+    if ($version -and $version -ne 'latest') {
         if (-not (Test-VersionTag $version)) { throw 'toolkit: versao invalida (-Versao ou TOOLKIT_VERSION): use algo como v0.1.0 ou v0.4.0-rc.1' }
         if ($version -match '^[0-9]') { $version = "v$version" }
-        $base = "https://github.com/PiluTech/toolkit/releases/download/$version"
     }
+    $base = Get-ReleaseBase $version
 
     if ($env:TOOLKIT_INSTALL_DIR) { $dest = $env:TOOLKIT_INSTALL_DIR } else { $dest = Join-Path $env:LOCALAPPDATA 'toolkit\bin' }
 
