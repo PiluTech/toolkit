@@ -209,3 +209,22 @@ func TestMotivoDeOutroUsuarioSobreviveAPastaSemLeitura(t *testing.T) {
 		}
 	}
 }
+
+// A pasta que aparece entre a prova e a leitura dos nomes não é apagada: o apagar só desce na pasta provada.
+func TestPastaQueSurgeEntreAProvaEALeituraFica(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uid Unix")
+	}
+	f := newVolFixture(t)
+	own := strconv.Itoa(os.Getuid())
+	other := strconv.Itoa(os.Getuid() + 7)
+	f.put(t, ".Trash/"+own+"/files/a", "a")
+	called := false
+	f.deps.afterProof = func() { called = true; f.put(t, ".Trash/"+other+"/files/b", "b") }
+	p, e := forged(t, f)
+	var it ItemResult
+	p.removeTop2(e, &it)
+	if !called || !exists(f.path(".Trash/"+other+"/files/b")) || exists(f.path(".Trash/"+own)) {
+		t.Errorf("chamado=%v item=%+v", called, it)
+	}
+}

@@ -35,6 +35,8 @@ type Deps struct {
 	beforeOpen func(parent *os.Root, name string)
 	// sameFile troca o os.SameFile (só teste): o dublê que sempre diz "igual" força o reaproveitamento de inode do ext4.
 	sameFile func(a, b fs.FileInfo) bool
+	// afterProof roda entre a prova de dono de uma lixeira compartilhada e a leitura dos nomes dela (só teste).
+	afterProof func()
 	scanRoot func(ctx context.Context, t Tree, o Options) (RootScan, error)
 }
 

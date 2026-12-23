@@ -617,6 +617,9 @@ func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
 			return
 		}
 		t.onlyTop = strconv.Itoa(uid) // o que surgir depois da prova fica (e a .Trash, não vazia, também)
+		if p.deps.afterProof != nil {
+			p.deps.afterProof()
+		}
 	}
 	t.empty(sub, "", 0)
 	_ = sub.Close() // antes de remover a própria pasta (no Windows não se remove pasta aberta)
