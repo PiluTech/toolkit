@@ -175,8 +175,19 @@ var sysAllowed = map[string]map[string]bool{
 		"UTF16PtrFromString": true, "GetDiskFreeSpaceEx": true, "VOLUME_NAME_GUID": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
 }
 
-func sysNameOK(path, name string) bool {
-	return sysAllowed[path][name] || errnoName.MatchString(name)
+// sysByFile é a exceção da remoção só de pasta: estes nomes valem SÓ no arquivo citado.
+var sysByFile = map[string]map[string]map[string]bool{
+	"rmdir_unix.go": {"golang.org/x/sys/unix": {"Unlinkat": true, "AT_REMOVEDIR": true}},
+	"rmdir_windows.go": {"golang.org/x/sys/windows": {"CreateFile": true, "CloseHandle": true, "DELETE": true, "FILE_READ_ATTRIBUTES": true,
+		"FILE_SHARE_READ": true, "FILE_SHARE_WRITE": true, "FILE_SHARE_DELETE": true, "OPEN_EXISTING": true, "FILE_FLAG_BACKUP_SEMANTICS": true,
+		"FILE_FLAG_OPEN_REPARSE_POINT": true, "GetFileInformationByHandle": true, "ByHandleFileInformation": true,
+		"FILE_ATTRIBUTE_DIRECTORY": true, "FILE_ATTRIBUTE_READONLY": true, "SetFileInformationByHandle": true, "FileDispositionInfo": true,
+		"FileDispositionInfoEx":   true,
+		"ERROR_INVALID_PARAMETER": true, "ERROR_INVALID_FUNCTION": true, "ERROR_NOT_SUPPORTED": true, "ERROR_ACCESS_DENIED": true}},
+}
+
+func sysNameOK(file, path, name string) bool {
+	return sysAllowed[path][name] || sysByFile[file][path][name] || errnoName.MatchString(name)
 }
 
 // sourceViolations devolve o que um arquivo do pacote faz fora do contrato. Os campos `v.Mount` (não é chamada) são livres;
@@ -229,13 +240,21 @@ func sourceViolations(name, src string) []string {
 	})
 	ast.Inspect(f, func(n ast.Node) bool {
 		out = append(out, commandViolations(name, n, execNames)...)
+		if c, ok := n.(*ast.CallExpr); ok {
+			if se, ok := c.Fun.(*ast.SelectorExpr); ok && se.Sel.Name == "Unlinkat" {
+				flag, ok := c.Args[len(c.Args)-1].(*ast.SelectorExpr)
+				if !ok || flag.Sel.Name != "AT_REMOVEDIR" {
+					out = append(out, name+": Unlinkat só com unix.AT_REMOVEDIR (remove só pasta)")
+				}
+			}
+		}
 		se, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
 		if id, ok := se.X.(*ast.Ident); ok {
 			if path, sys := sysNames[id.Name]; sys {
-				if !sysNameOK(path, se.Sel.Name) {
+				if !sysNameOK(name, path, se.Sel.Name) {
 					out = append(out, fmt.Sprintf("%s: %s.%s fora da lista permitida de %s", name, id.Name, se.Sel.Name, path))
 				}
 				return true
@@ -432,6 +451,10 @@ func TestContratoAutoteste(t *testing.T) {
 		{"Remove em outro arquivo", "x.go", `package p; func f(r R) { r.Remove("a") }`, 1},
 		{"os.Remove em apagar.go", removeFile, `package p; import "os"; func f() { os.Remove("a") }`, 1},
 		{"os.RemoveAll em apagar.go", removeFile, `package p; import "os"; func f() { os.RemoveAll("a") }`, 1},
+		{"Unlinkat com flag 0", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat(1, "a", 0) }`, 1},
+		{"Unlinkat com flag em variável", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f(n int) { unix.Unlinkat(1, "a", n) }`, 1},
+		{"Unlinkat fora do rmdir", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat(1, "a", unix.AT_REMOVEDIR) }`, 2},
+		{"disposition fora do rmdir", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.SetFileInformationByHandle(0, 4, nil, 0) }`, 1},
 		{"syscall.Unlink", "x.go", `package p; import "syscall"; func f() { syscall.Unlink("a") }`, 1},
 		{"syscall.Write", "x.go", `package p; import "syscall"; func f() { syscall.Write(1, nil) }`, 1},
 		{"syscall.Syscall", "x.go", `package p; import "syscall"; func f() { syscall.Syscall(1, 0, 0, 0) }`, 1},

@@ -79,11 +79,11 @@ func TestApagarCtrlCConferidoACadaItem(t *testing.T) {
 	p := f.prepare(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	n := 0
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if n++; n == 3 {
 			cancel()
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p.deps = f.deps
 	res := p.Execute(ctx)

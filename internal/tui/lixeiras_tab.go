@@ -32,6 +32,8 @@ var (
 	ErrLixInterrupted = errors.New("lixeiras: interrompido antes de apagar")
 	// ErrLixNoPlan: não há plano preparado com esse ID (nada foi apagado).
 	ErrLixNoPlan = errors.New("lixeiras: sem plano")
+	// ErrLixStale: há uma leitura mais nova do que a da tela (uma cancelada com Esc chegou ao backend): nada se planeja sobre ela.
+	ErrLixStale = errors.New("lixeiras: a leitura mudou")
 )
 
 // LixEntry é uma pasta (ou arquivo) da lista fechada, achada na raiz de um disco. Os textos já vêm limpos e na língua da aba.
@@ -69,6 +71,8 @@ type LixVolume struct {
 
 // LixInfo é o que a aba carrega.
 type LixInfo struct {
+	// Read identifica a leitura: o Plan só vale sobre a mesma que a tela aceitou e mostra.
+	Read    int
 	OS      string
 	Volumes []LixVolume
 	// Skipped: leituras que não deram (comando ausente, permissão). Com volumes vazios, "nenhum disco" seria mentira.
@@ -109,7 +113,8 @@ type LixExec struct {
 // abre o volume, prova a identidade, lê o plano de novo e só então apaga, e é chamado depois da confirmação digitada.
 type LixBackend interface {
 	Load(ctx context.Context) (LixInfo, error)
-	Plan(volID string, entryIDs []string) (LixPlan, error)
+	// chosenIDs são os itens Explicit que a PESSOA marcou; ErrLixStale se read não é a última leitura.
+	Plan(read int, volID string, entryIDs, chosenIDs []string) (LixPlan, error)
 	Execute(ctx context.Context, planID string) (LixExec, error)
 }
 
@@ -657,11 +662,20 @@ func (t *LixTab) planKey(v LixVolume, confirm bool) tea.Cmd {
 		t.setNotice(t.tr("Marque ao menos uma pasta (espaço, b ou t).", "Mark at least one folder (space, b or t).", "Marque al menos una carpeta (espacio, b o t)."), false)
 		return nil
 	}
-	p, err := t.be.Plan(v.ID, ids)
+	var chosen []string
+	for _, e := range v.Entries {
+		if e.Explicit && e.Markable && t.marked[t.mkey(v.ID, e.ID)] {
+			chosen = append(chosen, e.ID)
+		}
+	}
+	p, err := t.be.Plan(t.info.Read, v.ID, ids, chosen)
 	if err != nil {
-		if errors.Is(err, ErrLixGone) {
+		switch {
+		case errors.Is(err, ErrLixStale):
+			t.setNotice(t.tr("A leitura mudou: nada foi apagado. Tecle c para ler de novo.", "The reading changed: nothing was deleted. Press c to read again.", "La lectura cambió: no se borró nada. Pulse c para leer de nuevo."), true)
+		case errors.Is(err, ErrLixGone):
 			t.setNotice(t.tr("O disco saiu: nada foi apagado. Tecle c para ler de novo.", "The disk is gone: nothing was deleted. Press c to read again.", "El disco salió: no se borró nada. Pulse c para leer de nuevo."), true)
-		} else {
+		default:
 			t.setNotice(t.tr("erro: ", "error: ", "error: ")+err.Error(), true)
 		}
 		return nil

@@ -66,7 +66,7 @@ func lixPlanFor(t *testing.T, be *lixBackend, ids ...string) tui.LixPlan {
 	if _, err := be.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	p, err := be.Plan("/Volumes/SSD", ids)
+	p, err := be.Plan(be.read, "/Volumes/SSD", ids, nil)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestLixBackendDiscoQueSaiViraErrLixGone(t *testing.T) {
 	if _, err := be.Execute(context.Background(), p.ID); !errors.Is(err, tui.ErrLixGone) {
 		t.Errorf("identidade perdida: %v", err)
 	}
-	if _, err := be.Plan("/Volumes/OUTRO", nil); !errors.Is(err, tui.ErrLixGone) {
+	if _, err := be.Plan(be.read, "/Volumes/OUTRO", nil, nil); !errors.Is(err, tui.ErrLixGone) {
 		t.Errorf("disco que não está na leitura: %v", err)
 	}
 }

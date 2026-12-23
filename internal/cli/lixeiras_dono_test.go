@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/PiluTech/toolkit/internal/diagfmt"
 
 	"github.com/PiluTech/toolkit/internal/lixeiras"
+	"github.com/PiluTech/toolkit/internal/tui"
 )
 
 // donoReport: um disco com a lixeira da conta atual (marcada) e a de outra conta (só por escolha).
@@ -112,11 +114,14 @@ func TestLixBackendItemDeOutraContaSoVaiNaEscolhaExplicita(t *testing.T) {
 		t.Fatalf("entrada = %+v", es[1])
 	}
 	mine, other := es[0].ID, es[1].ID
-	p, err := be.Plan("/Volumes/SSD", []string{mine})
+	p, err := be.Plan(info.Read, "/Volumes/SSD", []string{mine}, nil)
 	if err != nil || p.Others != "" {
 		t.Fatalf("%+v %v", p, err)
 	}
-	p, err = be.Plan("/Volumes/SSD", []string{mine, other})
+	if _, err := be.Plan(info.Read, "/Volumes/SSD", []string{mine, other}, nil); !errors.Is(err, tui.ErrLixStale) {
+		t.Fatalf("item de outra conta sem marca da pessoa: %v", err)
+	}
+	p, err = be.Plan(info.Read, "/Volumes/SSD", []string{mine, other}, []string{other})
 	if err != nil || !strings.Contains(p.Others, "502") {
 		t.Fatalf("%+v %v", p, err)
 	}

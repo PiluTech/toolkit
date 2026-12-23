@@ -34,6 +34,7 @@ type lixBackend struct {
 
 	mu       sync.Mutex
 	rep      *lixeiras.Report
+	read     int // número da leitura em rep
 	prepared map[string]*lixPlanned
 	nextID   int
 }
@@ -70,6 +71,8 @@ func (b *lixBackend) Load(ctx context.Context) (tui.LixInfo, error) {
 	}
 	b.mu.Lock()
 	b.rep = rep
+	b.read++
+	read := b.read
 	b.mu.Unlock()
 
 	var cands []lixeiras.Volume
@@ -78,7 +81,7 @@ func (b *lixBackend) Load(ctx context.Context) (tui.LixInfo, error) {
 			cands = append(cands, vr.Volume)
 		}
 	}
-	info := tui.LixInfo{OS: printable(rep.OS)}
+	info := tui.LixInfo{Read: read, OS: printable(rep.OS)}
 	for _, s := range rep.Skipped {
 		info.Skipped = append(info.Skipped, textsafe.Line(s))
 	}
@@ -189,9 +192,13 @@ func (b *lixBackend) candidates() []lixeiras.Volume {
 }
 
 // Plan formata o plano do que foi marcado a partir da última leitura (nenhum disco é tocado aqui).
-func (b *lixBackend) Plan(volID string, entryIDs []string) (tui.LixPlan, error) {
+// chosenIDs são os itens de outra conta ou computador que a pessoa marcou na tela: só eles contam como escolhidos.
+func (b *lixBackend) Plan(read int, volID string, entryIDs, chosenIDs []string) (tui.LixPlan, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if read != b.read {
+		return tui.LixPlan{}, tui.ErrLixStale
+	}
 	vr, ok := b.find(volID)
 	if !ok || !vr.Volume.Eligible || vr.Incomplete {
 		return tui.LixPlan{}, tui.ErrLixGone
@@ -204,10 +211,17 @@ func (b *lixBackend) Plan(volID string, entryIDs []string) (tui.LixPlan, error) 
 	if len(shown) == 0 {
 		return tui.LixPlan{}, errors.New(b.T("nada marcado que dê para apagar", "nothing marked that can be deleted", "nada marcado que se pueda borrar"))
 	}
+	person := map[string]bool{}
+	for _, id := range chosenIDs {
+		person[id] = true
+	}
 	chosen := map[string]bool{}
 	for _, e := range shown {
-		if e.Explicit {
-			chosen[lixeiras.EntryKey(e)] = true
+		if k := lixeiras.EntryKey(e); e.Explicit {
+			if !person[k] {
+				return tui.LixPlan{}, tui.ErrLixStale
+			}
+			chosen[k] = true
 		}
 	}
 	return b.plan(&lixPlanned{vol: vr.Volume, keys: keys, chosen: chosen, shown: shown}, b.candidates()), nil

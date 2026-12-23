@@ -14,7 +14,8 @@ import (
 	"github.com/PiluTech/toolkit/internal/textsafe"
 )
 
-// apagar.go é o ÚNICO arquivo do pacote que apaga, e só com o Remove do *os.Root (contrato_test.go). Regras (docs/lixeiras.md):
+// apagar.go é o ÚNICO arquivo do pacote que decide o que apagar (contrato_test.go): arquivo e link saem pelo Remove do
+// *os.Root; pasta, só pelo rmdirOnly (rmdir_unix.go e rmdir_windows.go). Regras (docs/lixeiras.md):
 //
 //   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto. Cada pasta é aberta como uma raiz própria
 //     (openVerified, que usa os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
@@ -481,11 +482,23 @@ func openVerified(d Deps, parent *os.Root, name string, before fs.FileInfo) (*os
 // ---------------------------------------------------------------------------------------------------------------------
 // Executar
 
-func (d Deps) rm(r *os.Root, name string) error {
+// rm é a ÚNICA saída para apagar: dir diz que o que se provou foi uma pasta, e então só uma pasta sai (rmdir.go).
+func (d Deps) rm(r *os.Root, name string, dir bool) error {
 	if d.remove != nil {
-		return d.remove(r, name)
+		return d.remove(r, name, dir)
 	}
-	return r.Remove(name)
+	return removeReal(r, name, dir)
+}
+
+func removeReal(r *os.Root, name string, dir bool) error {
+	if !dir {
+		return r.Remove(name)
+	}
+	err := rmdirOnly(r, name)
+	if errors.Is(err, errReadOnlyDir) {
+		return r.Remove(name)
+	}
+	return err
 }
 
 // recheck confere a identidade do volume DE NOVO: o descritor aberto (st_dev/serial) e a reconsulta ao sistema (nó, dev,
@@ -715,7 +728,7 @@ func (p *Prepared) removeOwnerDir(e Entry, it *ItemResult, t *tally) {
 	// a de cima só sai se ficar vazia: com algo dentro o Remove falha, e isso não é falha do apagar
 	if now, err := p.root.Lstat(e.Raw); err == nil && kindOf(now) == "pasta" && p.deps.same()(now, e.top) {
 		*t.touched = true
-		if p.deps.rm(p.root, e.Raw) == nil {
+		if p.deps.rm(p.root, e.Raw, true) == nil {
 			*t.anyRemoved = true
 		}
 	}
@@ -787,7 +800,10 @@ func (p *Prepared) removeFlat(e Entry, it *ItemResult, t *tally) {
 	if t.interrupted || len(t.left)+t.leftMore > 0 {
 		return
 	}
-	_ = p.deps.rm(p.root, e.Raw) // com algo dentro (desktop.ini, o que surgiu) ela fica
+	// com algo dentro (desktop.ini, o que surgiu) ela fica; se o nome já não é pasta, o relatório diz
+	if errors.Is(p.deps.rm(p.root, e.Raw, true), errNotDir) {
+		t.addLeft(".", LeftChanged, nil)
+	}
 }
 
 // emptyOwnTrashes esvazia o CONTEÚDO de .Trashes/<uid> (do próprio usuário). Nunca remove o .Trashes nem a subpasta, e não toca
@@ -849,8 +865,10 @@ func (t *tally) addLeft(rel, code string, err error) {
 // o Remove do os.Root não segue o último componente). Arquivo que já sumiu não é falha.
 func (t *tally) remove(dir *os.Root, name, rel string, fi fs.FileInfo) {
 	*t.touched = true
-	err := t.deps.rm(dir, name)
+	err := t.deps.rm(dir, name, fi != nil && kindOf(fi) == "pasta")
 	switch {
+	case errors.Is(err, errNotDir):
+		t.addLeft(rel+name, LeftChanged, nil)
 	case err == nil:
 		*t.anyRemoved = true
 		t.removed++

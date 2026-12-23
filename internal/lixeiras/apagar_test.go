@@ -22,9 +22,9 @@ import (
 
 type spy struct{ calls atomic.Int64 }
 
-func (s *spy) remove(r *os.Root, name string) error {
+func (s *spy) remove(r *os.Root, name string, dir bool) error {
 	s.calls.Add(1)
-	return r.Remove(name)
+	return removeReal(r, name, dir)
 }
 
 // volFix monta um volume falso sobre uma pasta real, planta lixeiras e sentinelas e devolve tudo pronto para Prepare.
@@ -327,11 +327,11 @@ func TestApagarFalhaNoMeioSegueNosOutros(t *testing.T) {
 	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/b", "b")
 	f.put(t, ".Trash-1000/files/c", "c")
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if name == "a" {
 			return &fs.PathError{Op: "removeat", Path: name, Err: syscall.EACCES}
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p := f.prepare(t)
 	res := p.Execute(context.Background())
@@ -387,11 +387,11 @@ func TestApagarCtrlCDentroDaPasta(t *testing.T) {
 	p := f.prepare(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	n := 0
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if n++; n == 10 {
 			cancel()
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p.deps = f.deps
 	res := p.Execute(ctx)
@@ -411,11 +411,11 @@ func TestApagarJaSaiuNaoEhFalha(t *testing.T) {
 	f := newVolFixture(t)
 	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/x", "x")
 	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/._x", "ad")
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if name == "x" {
 			_ = r.Remove("._x")
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p := f.prepare(t)
 	res := p.Execute(context.Background())

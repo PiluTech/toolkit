@@ -52,6 +52,7 @@ O limpador **nunca marca sozinho** lixeira que não é da conta atual, em nenhum
 - **Lixeira de outro sistema** (`.Trash-1000` vista no macOS ou no Windows): não há como provar o dono; aparece desmarcada.
 - **Como root (ou SYSTEM)** nada compartilhado vem marcado.
 - **Pasta compartilhada vazia** (sem nada dentro) vem marcada no próprio sistema, com a conta conhecida: não há nada de ninguém nela.
+  Vale para `.Trashes` e `$RECYCLE.BIN`; `.Trash` e `RECYCLER` vazias **não** vêm marcadas (nome ambíguo, sem prova no conteúdo).
 - **O número não é uma pessoa:** 501 (macOS) e 1000 (Linux) são o padrão do primeiro usuário e se repetem entre computadores. Por isso o
   texto diz "outras contas ou computadores" e não promete que a parte marcada é de quem está usando.
 - **Não dá para provar = não se apaga** (`nao-provado`): arquivo solto, link, nome que não é uid nem SID, erro de leitura da pasta de
@@ -200,7 +201,8 @@ No `--json` o stdout é só o JSON (o aviso de "lendo" só sai no texto, em stde
 `internal/lixeiras/contrato_test.go`: todo comando é `ReadOnly` e sem `Elevate`, de uma lista fechada; o script do Windows só usa
 `Get-*`/`ForEach-Object`/`Where-Object`/`ConvertTo-Json`, ASCII e sem aspas duplas; **nenhum arquivo do pacote chama função que
 escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. Sem resolver tipos, o contrato também recusa tipo próprio que contenha `exec.Cmd` e atribuição de `Name`/`Elevate`; escrita por ponteiro para o campo passa (limite escrito no teste). O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
-teste passa a conhecer a única exceção (ver "Apagar").
+teste passa a conhecer as exceções: o `Remove` do `*os.Root` em `apagar.go` e a remoção só de pasta em `rmdir_unix.go`/`rmdir_windows.go`
+(ver "Apagar").
 
 ## Testes
 
@@ -257,7 +259,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
   afirma sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode subir menos ou depois: os dois números são mostrados
   separados de propósito.
 
-### Como apaga (`internal/lixeiras/apagar.go`, o único arquivo que remove)
+### Como apaga (`internal/lixeiras/apagar.go`, o único arquivo que decide o que remover)
 
 1. **Item a item pelo `os.Root` já aberto.** Nunca `RemoveAll`, nunca `Remove` com caminho composto, nunca por caminho. O `os.Root` impede
    sair do volume, mas **segue link que fica dentro dele**: por isso cada pasta é aberta como uma raiz própria (`OpenRoot`), o descritor aberto
@@ -277,6 +279,10 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
    MESMA janela de 2 s, com o mesmo inode, não é percebida (o nome ainda tem de ser pasta de verdade, e link ou junção são pegos); (b) a
    conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
+   **Pasta só sai por remoção que só aceita pasta** (`unlinkat` com `AT_REMOVEDIR`; no Windows, o handle do item conferido como pasta):
+   um arquivo posto no lugar dela depois da prova fica, e o relatório diz "mudou". Vale para a pasta de topo, a de cima e a da conta, a
+   `$RECYCLE.BIN` sem pasta de SID e cada subpasta. No Windows em FAT/exFAT, pasta somente leitura cai no `Remove` do `os.Root` depois de
+   provada como pasta (A VERIFICAR em VM).
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
@@ -296,7 +302,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
    segue "não lido".
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
    fica no relatório. NTFS no macOS e volume somente leitura: recusa com motivo. **Somente leitura do Windows:** decidido **não** abrir
-   exceção neste PR (ela contradiria "só `Root.Remove`"); o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
+   exceção neste PR; o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
 6. **Falha no meio:** segue nos outros itens; relatório do que saiu e do que ficou; código de saída ≠ 0. Arquivo que sumiu antes do
    `Remove` (FAT/exFAT apagam o `._x` junto com o `x`) não é falha.
 

@@ -34,7 +34,7 @@ func (f *fakeLix) Load(context.Context) (LixInfo, error) {
 	return f.info, f.loadErr
 }
 
-func (f *fakeLix) Plan(_ string, ids []string) (LixPlan, error) {
+func (f *fakeLix) Plan(_ int, _ string, ids, _ []string) (LixPlan, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.plans = append(f.plans, ids)
