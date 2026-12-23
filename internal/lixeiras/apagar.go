@@ -17,7 +17,9 @@ import (
 // apagar.go é o ÚNICO arquivo do pacote que decide o que apagar (contrato_test.go): arquivo e link saem pelo Remove do
 // *os.Root; pasta, só pelo rmdirOnly (rmdir_unix.go e rmdir_windows.go). Regras (docs/lixeiras.md):
 //
-//   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto. Cada pasta é aberta como uma raiz própria
+//   - Nunca RemoveAll, nunca Remove com caminho composto, nunca por caminho absoluto (única exceção: no Windows a pasta sai
+//     pelo caminho obtido do handle da raiz, rmdir_windows.go; trocada uma pasta do meio nessa janela, o máximo que sai é uma
+//     pasta VAZIA de mesmo nome). Cada pasta é aberta como uma raiz própria
 //     (openVerified, que usa os.Root.OpenRoot), a identidade do descritor aberto é comparada com a que o Lstat viu (os.SameFile) e só então se
 //     apagam os nomes de UM componente, cada um depois do seu Lstat. O os.Root impede sair do volume, mas SEGUE link que fica
 //     dentro dele: por isso um link trocado no lugar de uma pasta é pego pelo SameFile, nunca seguido.

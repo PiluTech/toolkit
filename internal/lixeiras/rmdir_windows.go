@@ -47,7 +47,8 @@ func rmdirOnly(r *os.Root, name string) error {
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return fail(err)
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+	// junção e link para pasta também têm o atributo de pasta: ficam, como o ENOTDIR do Unix
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return errNotDir
 	}
 	ex := [4]byte{dispositionFlags}

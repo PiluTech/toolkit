@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -73,5 +74,22 @@ func TestLixTabLeituraDescartadaNaoViraEscolha(t *testing.T) {
 	}
 	if len(chosen) != 0 || !strings.Contains(view, "c para ler de novo") {
 		t.Errorf("o plano tinha de ser recusado; prepares=%d\n%s", len(chosen), view)
+	}
+}
+
+// Plan só vale sobre a ÚLTIMA leitura, mesmo sem nenhum item de outra conta no meio.
+func TestLixBackendPlanRecusaLeituraAntiga(t *testing.T) {
+	deps, _, _ := lixTUIDeps(t, "")
+	be := &lixBackend{deps: deps, lang: deps.diagLang()}
+	first, err := be.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := be.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	id := lixeiras.EntryKey(lixReport().Volumes[0].Entries[0])
+	if _, err := be.Plan(first.Read, "/Volumes/SSD", []string{id}, nil); !errors.Is(err, tui.ErrLixStale) {
+		t.Errorf("leitura antiga: %v", err)
 	}
 }

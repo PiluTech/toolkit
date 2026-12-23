@@ -36,9 +36,8 @@ func TestRmdirSoTiraPastaVazia(t *testing.T) {
 		}
 	}
 	if linked {
-		_ = d.rm(r, "link", true) // no Windows o link para pasta é uma pasta: sai o link, nunca o alvo
-		if !exists(p("alvo")) {
-			t.Error("o alvo do link saiu")
+		if err := d.rm(r, "link", true); !errors.Is(err, errNotDir) || !exists(p("link")) || !exists(p("alvo")) {
+			t.Errorf("link para pasta: %v", err)
 		}
 	}
 	for _, n := range []string{"", ".", "..", "cheia/dentro", `cheia\dentro`} {

@@ -22,6 +22,8 @@ type fakeLix struct {
 	plan     LixPlan
 	planErr  error
 	plans    [][]string
+	reads    []int
+	chosen   [][]string
 	execs    []string
 	execFn   func(ctx context.Context, id string) (LixExec, error)
 	blockRun chan struct{} // se não nil, Execute espera (para testar o Ctrl+C durante o apagar)
@@ -34,10 +36,11 @@ func (f *fakeLix) Load(context.Context) (LixInfo, error) {
 	return f.info, f.loadErr
 }
 
-func (f *fakeLix) Plan(_ int, _ string, ids, _ []string) (LixPlan, error) {
+func (f *fakeLix) Plan(read int, _ string, ids, chosen []string) (LixPlan, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.plans = append(f.plans, ids)
+	f.reads, f.chosen = append(f.reads, read), append(f.chosen, chosen)
 	return f.plan, f.planErr
 }
 

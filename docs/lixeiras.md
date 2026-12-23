@@ -282,7 +282,9 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta 
    **Pasta só sai por remoção que só aceita pasta** (`unlinkat` com `AT_REMOVEDIR`; no Windows, o handle do item conferido como pasta):
    um arquivo posto no lugar dela depois da prova fica, e o relatório diz "mudou". Vale para a pasta de topo, a de cima e a da conta, a
    `$RECYCLE.BIN` sem pasta de SID e cada subpasta. No Windows em FAT/exFAT, pasta somente leitura cai no `Remove` do `os.Root` depois de
-   provada como pasta (A VERIFICAR em VM).
+   provada como pasta (A VERIFICAR em VM). **Exceção ao "nunca por caminho":** no Windows, a remoção de pasta usa o caminho obtido do
+   handle da raiz aberta (GUID do volume); se uma pasta intermediária for trocada nessa janela, o máximo que sai é uma pasta **vazia** de
+   mesmo nome.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
