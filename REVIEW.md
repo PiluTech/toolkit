@@ -15,6 +15,8 @@ Todo achado traz prova: `arquivo:linha` e o cenário (entrada ou estado) que dá
 - Funcionalidade nova na CLI sem a TUI; texto de fora na tela sem `textsafe`.
 - Gate que passa com etapa falhando.
 
+Não é falha: o `toolkit diagnostico` mostrar dados da máquina sem máscara (decisão do Paulo).
+
 ## Também apontar
 
 - Comportamento novo sem teste, ou bug corrigido sem teste que falhava antes.
@@ -22,7 +24,7 @@ Todo achado traz prova: `arquivo:linha` e o cenário (entrada ou estado) que dá
 
 ## Não revisar
 
-- `go.sum`, `tools.sha256`, `package-lock.json`, goldens e fixtures em `testdata/`, PNGs e `docs/referencia/` (texto movido).
+- `go.sum`, `package-lock.json`, goldens e fixtures em `testdata/`, PNGs e `docs/referencia/` (texto movido).
 
 ## Estilo
 

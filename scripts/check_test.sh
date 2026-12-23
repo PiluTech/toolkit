@@ -34,7 +34,7 @@ if ! roda nenhuma; then
   echo "check_test: o check.sh falhou sem nenhuma etapa falhar" >&2
   exit 1
 fi
-for etapa in mod check-gofmt check-workflows vet-linux vet-windows vet-darwin lint test shellcheck unix_test win_static_test; do
+for etapa in mod instalar-ferramentas_test check-gofmt_test check-gofmt check-workflows_test check-workflows vet-linux vet-windows vet-darwin lint test shellcheck unix_test win_static_test; do
   if roda "$etapa"; then
     echo "check_test: o check.sh passou com a etapa $etapa falhando" >&2
     exit 1

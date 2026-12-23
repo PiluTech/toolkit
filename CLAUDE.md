@@ -39,6 +39,8 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - Nunca executar instaladores, winget, dism, apt ou reboot de verdade na máquina de desenvolvimento: usar o `exec.Runner` mockado (`internal/exec/exectest`) ou `--dry-run`.
 - O limpador de lixeiras nunca apaga nada em disco real nos testes, só em volume virtual criado pelo próprio teste (`TOOLKIT_REAL_VOLUME_TEST=1`, macOS, fora do sandbox).
 
+- Brecha de teste nunca entra no que é distribuído: nada de modo "permitir local" no download nem gancho de ambiente no `unix.sh`, porque quem usa poderia ser induzido a ligar.
+
 **Lixeiras (`internal/lixeiras`)**
 - Só volumes externos provados; na dúvida, recusa. Nunca o disco do sistema nem outro volume do mesmo disco físico.
 - A lista de nomes é fechada (`classify.go`). `System Volume Information`, `lost+found` e `FOUND.nnn` só aparecem, nunca são apagados.
@@ -48,14 +50,20 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - O toolkit nunca se eleva sozinho e nunca pede senha: confere antes e recusa. Elevação só no comando que precisa.
 - Leitura vai com `ReadOnly: true` e sem `Elevate`. O `--dry-run` falha fechado.
 - Toda mudança mostra o plano antes e pede confirmação; o que tem backup grava antes de escrever; se o estado mudou depois do plano, recusa.
-- Gerenciadores: nunca `pacman -Sy`; nunca `--ignore-security-hash`; o brew nunca roda como root.
-- `toolkit update` e o aviso de versão nunca usam sudo; hosts em lista fechada; a consulta passiva não envia token.
-- Retomada no Linux roda como root: valide caminhos e donos antes de qualquer mudança (`ErrUnsafeRootPath`, `ErrBinaryMismatch`).
+- Gerenciadores: nunca `pacman -Sy` (atualização parcial quebra o sistema); nunca `--ignore-security-hash` (o hash é a garantia do pacote); o brew nunca roda como root (ele próprio não suporta).
+- `toolkit update` e o aviso de versão nunca usam sudo; hosts em lista fechada, para um redirecionamento não trocar o binário; a consulta passiva não envia token (não precisa dele).
+- Retomada no Linux roda como root: um binário ou caminho que o usuário consiga trocar vira escalada de privilégio, então valide caminhos e donos antes de qualquer mudança (`ErrUnsafeRootPath`, `ErrBinaryMismatch`).
+- Privacidade, apps nativos, animações e USB só mudam o que está no catálogo fechado (lista no código); animações só em `HKCU`, para não mexer na máquina inteira.
+- Desfazer do USB restaura exatamente o snapshot; sem snapshot íntegro não escreve nada, e nunca apaga `Restrictions` às cegas (pode deixar a máquina sem teclado).
 - `toolkit usb` é experimental e nunca rodou em máquina real; nada se aplica por padrão.
 
 **Rede e download**
 - Nada de download sem SHA-256 e nenhum `curl | bash` de terceiros. Nada que contorne licenciamento.
 - Análise de rede é só leitura: sem varredura (`nmcli --rescan no`), sem ler senha. IP público e portal cativo só sob pedido, com URL informada pela pessoa: nunca embutir serviço padrão.
+
+**Logs e relatórios**
+- O log em arquivo leva só eventos e status, nunca a saída dos comandos, token ou segredo: ele fica no disco e é colado em relatos de erro.
+- `toolkit diagnostico` mostra série, UUID, MAC e hostname sem máscara, por decisão do Paulo (é ferramenta de análise). Não "corrija" isso.
 
 **Produto**
 - **Toda funcionalidade nova entra TAMBÉM na TUI, nunca só na CLI** (regra do Paulo, 2026-11-14): comando novo ou mudança de fluxo vem com a aba/visão correspondente na TUI (estado, plano, confirmação [s/N] dentro da TUI, avisos de administrador, desfazer), com teste da TUI (View/Update com backend falso) e, fora do SO suportado, a aba dizendo que só existe no outro SO. PR que traga comando sem TUI não está pronto. Antes de entregar, abra a TUI de verdade e confira que a função aparece como o usuário vai usar.
