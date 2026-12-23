@@ -1,4 +1,7 @@
-.PHONY: ci test build build-all hooks
+.PHONY: check ci test build build-all hooks
+
+check:
+	./scripts/check.sh
 
 ci:
 	./scripts/ci.sh

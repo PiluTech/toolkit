@@ -16,34 +16,11 @@ step() { printf '\n==> %s\n' "$*"; }
 is_windows=0
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) is_windows=1 ;; esac
 
-step "go mod verify / tidy"
-go mod verify
-go mod tidy -diff
+step "conferência rápida (scripts/check.sh)"
+./scripts/check_test.sh
+./scripts/check.sh
 
-step "tools.sha256 consistente com a versão do instalador"
-./scripts/instalar-ferramentas_test.sh
-
-step "gofmt (autoteste do verificador + verificação)"
-./scripts/check-gofmt_test.sh
-./scripts/check-gofmt.sh .
-
-step "bootstraps (shellcheck quando existe + testes com release falsa)"
-if command -v shellcheck >/dev/null 2>&1; then
-  # a versão do shellcheck é a de tools.sha256: um mais novo acusa regras que o gate local não conhece
-  sc_want="$(sed -n 's/^SC_VERSION="\(.*\)"/\1/p' scripts/instalar-ferramentas.sh)"
-  sc_have="$(shellcheck --version | sed -n 's/^version: //p')"
-  if [ "$sc_have" != "$sc_want" ]; then
-    if [ -n "${CI:-}" ]; then echo "shellcheck $sc_have != $sc_want (rode scripts/instalar-ferramentas.sh)" >&2; exit 1; fi
-    echo "aviso: shellcheck $sc_have != $sc_want do projeto (rode scripts/instalar-ferramentas.sh)" >&2
-  fi
-  shellcheck scripts/bootstrap/*.sh scripts/release.sh scripts/release_test.sh scripts/release-checksums.sh \
-    scripts/release-sign-macos.sh scripts/release-sign-macos_test.sh scripts/check-workflows.sh scripts/check-workflows_test.sh \
-    scripts/gerar-icone.sh scripts/provisionar-icone.sh scripts/gerar-icone_test.sh
-else
-  echo "shellcheck não encontrado: pulando a análise estática dos bootstraps" >&2
-fi
-./scripts/bootstrap/unix_test.sh
-./scripts/bootstrap/win_static_test.sh
+step "release, assinatura e ícone (scripts)"
 if [ "$is_windows" = 1 ]; then
   echo "Windows: pulando release_test, release-sign-macos_test e gerar-icone_test (permissões POSIX, macOS e node/python)"
 else
@@ -51,25 +28,6 @@ else
   ./scripts/release-sign-macos_test.sh
   ./scripts/gerar-icone_test.sh
 fi
-
-step "workflows do GitHub Actions (actionlint quando existe + regras de supply chain do release.yml)"
-./scripts/check-workflows_test.sh
-./scripts/check-workflows.sh
-
-step "go vet (linux, windows, darwin)"
-for os in linux windows darwin; do
-  GOOS=$os go vet ./...
-done
-
-step "golangci-lint"
-if ! command -v golangci-lint >/dev/null 2>&1; then
-  echo "golangci-lint não encontrado (esperado v2.15.0): rode scripts/instalar-ferramentas.sh" >&2
-  exit 1
-fi
-golangci-lint run ./...
-
-step "go test -race"
-go test -race ./...
 
 # Versão fixa (golang.org/x/vuln): falha em vulnerabilidade ALCANÇÁVEL (govulncheck sai com 3). Precisa de rede
 # para o banco de vulnerabilidades; sem ela o gate falha em vez de fingir que passou.
