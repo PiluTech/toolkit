@@ -21,10 +21,21 @@ tmp=""
 die() { echo "toolkit: $*" >&2; exit 1; }
 cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
 
-# fetch URL ARQUIVO: só HTTPS (inclusive em redirecionamento), TLS 1.2+. TOOLKIT_RELEASE_BASE (só testes
-# locais) libera http e file.
+# release_base VERSÃO e allowed_protos: de onde baixar e por quais protocolos. Sem nenhum gancho de ambiente: os
+# testes trocam estas funções numa CÓPIA do script (scripts/bootstrap/unix_test.sh), nunca no script distribuído.
+release_base() {
+  if [ "$1" = latest ]; then
+    echo "https://github.com/$REPO/releases/latest/download"
+  else
+    echo "https://github.com/$REPO/releases/download/$1"
+  fi
+}
+
+allowed_protos() { echo '=https'; }
+
+# fetch URL ARQUIVO: só HTTPS (inclusive em redirecionamento), TLS 1.2+.
 fetch() {
-  if [ -n "${TOOLKIT_RELEASE_BASE:-}" ]; then proto='=https,http,file'; else proto='=https'; fi
+  proto="$(allowed_protos)"
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto "$proto" --proto-redir "$proto" --tlsv1.2 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
@@ -133,16 +144,11 @@ main() {
   esac
 
   # URL base: a última release ou uma tag fixa.
-  if [ -n "${TOOLKIT_RELEASE_BASE:-}" ]; then
-    base="$TOOLKIT_RELEASE_BASE"
-    echo "toolkit: AVISO: usando TOOLKIT_RELEASE_BASE=$base (só para testes)" >&2
-  elif [ "$version" = latest ]; then
-    base="https://github.com/$REPO/releases/latest/download"
-  else
+  if [ "$version" != latest ]; then
     valid_tag "$version" || die "versão inválida (--versao ou TOOLKIT_VERSION): use algo como v0.1.0 ou v0.4.0-rc.1"
     case "$version" in [0-9]*) version="v$version" ;; esac
-    base="https://github.com/$REPO/releases/download/$version"
   fi
+  base="$(release_base "$version")"
 
   asset="toolkit_${os}_${arch}"
   dest="${TOOLKIT_INSTALL_DIR:-$HOME/.local/bin}"

@@ -104,13 +104,23 @@ function Write-Release($tamper) {
 
 # Roda o bootstrap em outro processo (o 'throw' vira exit code != 0); devolve $true se terminou bem.
 function Invoke-Bootstrap($dest, $extra) {
-    $env:TOOLKIT_RELEASE_BASE = $base
     $env:TOOLKIT_INSTALL_DIR = $dest
     $env:TOOLKIT_NO_PATH = '1'
     $exe = (Get-Process -Id $PID).Path
-    & $exe -NoProfile -File $script @extra *> "$root\out.txt"
+    & $exe -NoProfile -File $copy @extra *> "$root\out.txt"
     return ($LASTEXITCODE -eq 0)
 }
+
+# O script distribuido nao tem base de teste: a release falsa entra numa COPIA, que redefine Get-ReleaseBase antes da
+# ultima linha. O github.com vira um nome invalido: se a troca nao valer, a copia nao alcanca a release de verdade.
+if ((Get-Content -Raw $script) -match 'TOOLKIT_RELEASE_BASE') { Fail 'o win.ps1 distribuido nao pode ler TOOLKIT_RELEASE_BASE' }
+$lines = @(Get-Content -LiteralPath $script)
+if ($lines[-1] -notlike 'Install-Toolkit *') { Fail 'a ultima linha do win.ps1 deveria chamar Install-Toolkit' }
+if (-not ($lines -match '^function Get-ReleaseBase \{')) { Fail 'win.ps1: Get-ReleaseBase mudou de nome' }
+$copy = Join-Path $root 'win_copy.ps1'
+$hook = "function Get-ReleaseBase { param([string]`$Version) return '$base' }"
+$body = $lines[0..($lines.Count - 2)] + $hook + $lines[-1]
+[IO.File]::WriteAllLines($copy, [string[]]($body -replace 'https://github\.com/', 'https://invalid.invalid/'))
 
 try {
     for ($i = 0; $i -lt 20; $i++) { try { Invoke-WebRequest -UseBasicParsing "$base/x" -ErrorAction Stop | Out-Null } catch { if ($_.Exception.Response) { break }; Start-Sleep -Milliseconds 300 } }
@@ -145,7 +155,7 @@ try {
     if (Test-Path "$d4\toolkit.exe") { Fail 'dry-run instalou' }
 
     # 4b. dry-run mostra a versao pedida por -Versao (que vence TOOLKIT_VERSION)
-    $env:TOOLKIT_VERSION = 'v0.1.0'; Remove-Item Env:\TOOLKIT_RELEASE_BASE -ErrorAction SilentlyContinue
+    $env:TOOLKIT_VERSION = 'v0.1.0'
     $exe = (Get-Process -Id $PID).Path
     $outV = (& $exe -NoProfile -File $script -DryRun -Versao v0.4.0-rc.1 *>&1 | Out-String)
     Remove-Item Env:\TOOLKIT_VERSION
@@ -163,7 +173,7 @@ try {
     }
 
     # 5. versao invalida
-    $env:TOOLKIT_VERSION = 'v1/../x'; Remove-Item Env:\TOOLKIT_RELEASE_BASE -ErrorAction SilentlyContinue
+    $env:TOOLKIT_VERSION = 'v1/../x'
     $exe = (Get-Process -Id $PID).Path
     & $exe -NoProfile -File $script -DryRun *> "$root\out.txt"
     Remove-Item Env:\TOOLKIT_VERSION

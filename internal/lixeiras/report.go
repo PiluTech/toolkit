@@ -130,6 +130,8 @@ func entryState(e Entry, l diagfmt.Lang) string {
 	case e.State == StateIgnored:
 		k := kindText(e.Kind, l)
 		state = " · " + fmt.Sprintf(T("é %s e não o esperado: não é lido nem apagado", "is a %s, not what is expected: not read, not deleted", "es %s y no lo esperado: no se lee ni se borra"), k)
+	case e.Why == WhyOtherUser:
+		state = " · " + whyText(e.Why, l) // a pasta do outro costuma nem ser legível: o motivo que importa é de quem ela é
 	case e.State == StateNoPerm && e.NoRead:
 		state = " · " + T("a pasta não tem leitura (modo 1333, assim o Finder cria): não dá para ler o tamanho",
 			"the folder has no read bit (mode 1333, how Finder creates it): its size cannot be read",
@@ -163,7 +165,9 @@ func whyText(why string, l diagfmt.Lang) string {
 	case WhyOtherDevice:
 		return T("há outro ponto de montagem dentro: não dá para apagar a pasta por inteiro", "there is another mount point inside: the folder cannot be deleted as a whole", "hay otro punto de montaje dentro: no se puede borrar la carpeta entera")
 	case WhyOtherUser:
-		return T("lixeira de outro usuário: não é sua, não é apagada", "another user's trash: not yours, not deleted", "papelera de otro usuario: no es suya, no se borra")
+		return T("é ou tem lixeira de outro usuário: não é apagada", "is or holds another user's trash: not deleted", "es o contiene la papelera de otro usuario: no se borra")
+	case WhyUnproven:
+		return T("não dá para provar que tudo dentro é seu: não é apagada", "cannot prove that everything inside is yours: not deleted", "no se puede probar que todo lo que hay dentro es suyo: no se borra")
 	case WhyIncomplete:
 		return T("a leitura da raiz não terminou: nada é apagável", "reading the root did not finish: nothing can be deleted", "la lectura de la raíz no terminó: no se puede borrar nada")
 	case WhyTruncated:

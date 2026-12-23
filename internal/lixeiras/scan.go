@@ -202,7 +202,11 @@ func scanEntry(ctx context.Context, fsys Tree, name string, spec Spec, rootDev u
 	if ambiguous[spec.Key] {
 		e.Evidence = e.State == StateOK && trashEvidence(fsys, name, spec.Key)
 	}
-	decide(&e, spec, o)
+	shared := ""
+	if sharedTrash(o.GOOS, spec.Key) && e.Kind == "pasta" {
+		shared = sharedTrashRefusal(fsys, name, o.UID, o.UIDKnown)
+	}
+	decide(&e, spec, o, shared)
 	return e, nil
 }
 
@@ -222,11 +226,14 @@ var ambiguous = map[string]bool{"RECYCLER": true, "RECYCLED": true, ".Trash": tr
 // leitura, o volume, e o que há dentro: outro ponto de montagem impede apagar a pasta por INTEIRO. Link, ponto de reanálise e
 // item especial dentro NÃO impedem mais (PR 2): o apagar é item a item e remove o próprio link, sem seguir. Nunca vem marcada
 // o que não é apagável.
-func decide(e *Entry, spec Spec, o Options) {
+func decide(e *Entry, spec Spec, o Options, shared string) {
 	e.Deletable = spec.Deletable
 	switch {
 	case !spec.Deletable:
 		// só mostrar: sem ressalva a explicar
+	case shared == WhyOtherUser:
+		// antes do estado: a pasta do outro costuma nem ser legível, e o motivo que importa é de quem ela é
+		e.Deletable, e.Why = false, WhyOtherUser
 	case e.State != StateOK || e.Unreadable > 0:
 		e.Deletable, e.Why = false, WhyState
 	case o.ReadOnly:
@@ -235,6 +242,8 @@ func decide(e *Entry, spec Spec, o Options) {
 		e.Deletable, e.Why = false, WhyOtherDevice
 	case spec.Key == ".Trash-<uid>" && o.GOOS == "linux" && !ownTrashUID(e.Raw, o):
 		e.Deletable, e.Why = false, WhyOtherUser // a lixeira de outro usuário não é nossa
+	case shared != "":
+		e.Deletable, e.Why = false, shared
 	case e.Truncated:
 		e.Deletable, e.Why = false, WhyTruncated // leitura cortada (MaxItems/MaxDepth): o que há dentro não foi visto por inteiro
 	}

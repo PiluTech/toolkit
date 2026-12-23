@@ -16,9 +16,9 @@ UPDATE_GOLDEN=1 go test ./internal/tui/   # regera os goldens; revise o diff
 go run ./cmd/toolkit <comando> --dry-run
 ```
 
-`check.sh` e `ci.sh` são comandos pesados: passam pela vaga de build da máquina (instrução local do agente). Enquanto trabalha, `check.sh`; antes de entregar qualquer PR de código, o `ci.sh` completo uma vez.
+`check.sh` e `ci.sh` são comandos pesados: passam pela vaga de build da máquina (instrução local do agente). Enquanto trabalha, `check.sh`; antes de entregar qualquer PR de código, o `ci.sh` completo uma vez no Mac; o GitHub Actions o repete nos três sistemas.
 
-- Release, build de distribuição, assinatura/notarização, CI completo e testes demorados rodam no GitHub Actions (grátis em repo público); no Mac fica só a validação rápida antes do push e o que exige a máquina (ícone, permissão, olho humano).
+- Release, build de distribuição, assinatura/notarização e testes demorados rodam no GitHub Actions (grátis em repo público); no Mac fica a conferência antes de entregar (acima) e o que exige a máquina (ícone, permissão, olho humano).
 
 O CI (`.github/workflows/ci.yml`) roda o `ci.sh` em todo PR e push na main, em ubuntu, macOS e Windows, os três obrigatórios. Mudança só em `docs/**` ou `LICENSE` não dispara.
 
@@ -38,7 +38,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - Nunca executar instaladores, winget, dism, apt ou reboot de verdade na máquina de desenvolvimento: usar o `exec.Runner` mockado (`internal/exec/exectest`) ou `--dry-run`.
 - O limpador de lixeiras nunca apaga nada em disco real nos testes: só em pasta temporária ou volume virtual criados pelo próprio teste; nunca um disco real da máquina (volume virtual: `TOOLKIT_REAL_VOLUME_TEST=1`, macOS, fora do sandbox).
 - Teste nunca usa rede real: release e download falsos (`downloadtest`, cliente falso).
-- Brecha de teste nunca entra no que é distribuído: nada de modo "permitir local" no download. O único gancho de ambiente de teste nos bootstraps é `TOOLKIT_RELEASE_BASE` (avisa em stderr); não crie outro, porque quem usa poderia ser induzido a ligar.
+- Brecha de teste nunca entra no que é distribuído: nada de modo "permitir local" no download. Os bootstraps não têm gancho de ambiente que mude de onde baixam ou o que conferem: os testes trocam funções numa CÓPIA do script. O `win.ps1` tem só o `TOOLKIT_NO_PATH=1` (não grava o PATH). Não crie outro, porque quem usa poderia ser induzido a ligar.
 
 **Lixeiras (`internal/lixeiras`)**
 - Só volumes externos provados; na dúvida, recusa. Nunca o disco do sistema nem outro volume do mesmo disco físico.
@@ -46,7 +46,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 - Nunca seguir link nem reparse point. Só `apagar.go` remove, item a item pelo `os.Root`, reconferindo a identidade.
 - Lista incompleta (erro, corte ou prazo) não tem nada apagável, e pasta cortada ou não lida também não: não se apaga o que não foi visto.
 - Outro ponto de montagem ou dispositivo dentro da pasta nunca é atravessado nem apagado.
-- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`); no Linux, só a `.Trash-<uid>` do próprio usuário.
+- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). No Linux, a `.Trash-<uid>` só do próprio usuário é apagável, e a `.Trash` só quando tudo no primeiro nível é a pasta do próprio uid (na dúvida ou sem ler, recusa); o apagar refaz a prova no disco.
 - Recusa imagem de disco, partição EFI/Recovery/reservada e volume sem UUID.
 - Só apaga depois da confirmação digitada com o nome do volume; `--sim` só junto de `--volume`, e sem terminal nem `--sim` recusa. Plano que mudou é mostrado de novo (com `--sim`, recusa).
 

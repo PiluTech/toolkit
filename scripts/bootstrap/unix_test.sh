@@ -26,11 +26,33 @@ mkdir -p "$rel"
 printf '#!/bin/sh\necho toolkit-falso\n' >"$rel/$asset"
 printf '%s  %s\n' "$(hash_of "$rel/$asset")" "$asset" >"$rel/checksums.txt"
 
+# 0. o script distribuído não aceita outra base: nem lê a variável, nem muda a URL quando ela vem herdada
+grep -q 'TOOLKIT_RELEASE_BASE' "$script" && fail "o unix.sh distribuído não pode ler TOOLKIT_RELEASE_BASE"
+mkdir -p "$tmp/home"
+HOME="$tmp/home" TOOLKIT_RELEASE_BASE="file://$rel" sh "$script" --dry-run >"$tmp/out" 2>&1 || fail "dry-run com variável herdada falhou"
+grep -q "baixaria https://github.com/PiluTech/toolkit/releases/latest/download/" "$tmp/out" || fail "variável herdada mudou a URL: $(cat "$tmp/out")"
+grep -q "file://" "$tmp/out" && fail "variável herdada mudou a URL: $(cat "$tmp/out")"
+
+# Os testes com release falsa rodam numa CÓPIA do script, que troca release_base e allowed_protos antes da última linha.
+# O github.com vira um nome inválido: se a troca não valer, a cópia não alcança a release de verdade.
+for fn in release_base allowed_protos; do
+  grep -q "^$fn() {" "$script" || fail "unix.sh: a função $fn mudou de nome (a cópia de teste precisa dela)"
+done
+[ "$(tail -n 1 "$script")" = 'main "$@"' ] || fail "a última linha do unix.sh deveria ser main \"\$@\""
+copy="$tmp/unix_copy.sh"
+sed -e 's#https://github\.com/#https://invalid.invalid/#g' -e '$d' "$script" >"$copy"
+cat >>"$copy" <<'HOOKS'
+release_base() { echo "$TEST_BASE"; }
+allowed_protos() { echo '=https,http,file'; }
+main "$@"
+HOOKS
+grep -q 'github\.com/' <(grep -v '^#' "$copy") && fail "a cópia de teste ainda aponta para o github.com"
+
 # run <base> [args...]: roda o bootstrap com HOME e destino isolados; devolve o status.
 run() {
   local base="$1"; shift
   rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"
-  HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TOOLKIT_RELEASE_BASE="$base" sh "$script" "$@" >"$tmp/out" 2>&1
+  HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TEST_BASE="$base" sh "$copy" "$@" >"$tmp/out" 2>&1
 }
 installed() { [ -x "$tmp/home/.local/bin/toolkit" ]; }
 
@@ -121,29 +143,30 @@ fi
 
 # 10. download cortado no meio (curl | sh): nenhum pedaço do script executa e nada é instalado
 printf '%s  %s\n' "$(hash_of "$rel/$asset")" "$asset" >"$rel/checksums.txt"
-size=$(wc -c <"$script" | tr -d ' ')
+size=$(wc -c <"$copy" | tr -d ' ')
 for n in 200 700 1200 1800 $((size / 2)) $((size - 30)); do
   rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"
-  head -c "$n" "$script" | HOME="$tmp/home" TOOLKIT_RELEASE_BASE="file://$rel" sh >"$tmp/out" 2>&1 || true
+  head -c "$n" "$copy" | HOME="$tmp/home" TEST_BASE="file://$rel" sh >"$tmp/out" 2>&1 || true
   installed && fail "script cortado em $n bytes instalou algo"
   [ -z "$(ls -A "$tmp/home")" ] || fail "script cortado em $n bytes criou arquivos em HOME"
 done
 [ "$(tail -n1 "$script")" = 'main "$@"' ] || fail "a última linha do unix.sh deve ser 'main \"\$@\"'"
 
-# 11. política de download: curl só HTTPS (nos testes locais libera http e file), TLS 1.2+
+# 11. política de download do script distribuído: curl só HTTPS, TLS 1.2+, e só o github.com (curl falso: sem rede)
 grep -q -- "--proto \"\$proto\" --proto-redir \"\$proto\" --tlsv1.2" "$script" || fail "curl sem --proto/--tlsv1.2"
-grep -q "proto='=https'" "$script" || fail "política padrão não é só https"
 mkdir "$tmp/curlbin"
-printf '#!/bin/sh\necho "$*" >>"%s/curl.log"\nexec %s "$@"\n' "$tmp" "$(command -v curl)" >"$tmp/curlbin/curl"; chmod +x "$tmp/curlbin/curl"
+printf '#!/bin/sh\necho "$*" >>"%s/curl.log"\nexit 1\n' "$tmp" >"$tmp/curlbin/curl"; chmod +x "$tmp/curlbin/curl"
 : >"$tmp/curl.log"; rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"
-PATH="$tmp/curlbin:$PATH" HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TOOLKIT_RELEASE_BASE="file://$rel" sh "$script" >"$tmp/out" 2>&1 || fail "instalação com curl espião falhou"
-grep -q -- '--proto =https,http,file' "$tmp/curl.log" || fail "curl sem --proto: $(cat "$tmp/curl.log")"
+if PATH="$tmp/curlbin:$PATH" HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TOOLKIT_RELEASE_BASE="file://$rel" sh "$script" >"$tmp/out" 2>&1; then fail "curl falhando deveria abortar"; fi
+grep -q -- '--proto =https --proto-redir =https --tlsv1.2' "$tmp/curl.log" || fail "política padrão não é só https: $(cat "$tmp/curl.log")"
+grep -q 'https://github.com/PiluTech/toolkit/releases/latest/download/' "$tmp/curl.log" || fail "download fora da release oficial: $(cat "$tmp/curl.log")"
+installed && fail "instalou com curl falhando"
 
 # 12. SIGINT/SIGTERM durante o download: aborta (não segue para a instalação) e limpa o temporário
 # shellcheck disable=SC2016  # $PPID deve expandir no curl falso, não aqui
 printf '#!/bin/sh\nkill -TERM $PPID\nsleep 5\n' >"$tmp/curlbin/curl"; chmod +x "$tmp/curlbin/curl"
 rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"
-if PATH="$tmp/curlbin:$PATH" HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TOOLKIT_RELEASE_BASE="file://$rel" sh "$script" >"$tmp/out" 2>&1; then fail "SIGTERM não abortou o bootstrap"; fi
+if PATH="$tmp/curlbin:$PATH" HOME="$tmp/home" TOOLKIT_NO_LAUNCH=1 TEST_BASE="file://$rel" sh "$copy" >"$tmp/out" 2>&1; then fail "SIGTERM não abortou o bootstrap"; fi
 installed && fail "instalou após SIGTERM"
 
 # 13. abre a TUI depois de instalar: só com terminal real, nunca em CI nem com opt-out.
@@ -162,7 +185,7 @@ hooked="$tmp/launch/unix_hooked.sh"
 [ "$(tail -n 1 "$script")" = 'main "$@"' ] || fail "a última linha do unix.sh deveria ser main \"\$@\""
 grep -q '^  tty="/dev/tty"$' "$script" || fail "unix.sh: a linha tty=\"/dev/tty\" mudou (o harness precisa dela)"
 # shellcheck disable=SC2016  # a ${TEST_TTY} entra literal na cópia, não é para expandir aqui
-sed -e 's#^  tty="/dev/tty"$#  tty="${TEST_TTY}"#' -e '$d' "$script" >"$hooked"
+sed -e 's#^  tty="/dev/tty"$#  tty="${TEST_TTY}"#' -e '$d' "$copy" >"$hooked"
 cat >>"$hooked" <<'HOOKS'
 stdout_is_tty() { [ "${TEST_STDOUT:-}" = tty ]; }
 stdin_kind() { echo "${TEST_STDIN:-file}"; }
@@ -178,7 +201,7 @@ launch() {
   rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"; : >"$log"
   env -u CI -u GITHUB_ACTIONS -u TF_BUILD -u TOOLKIT_NO_LAUNCH -u GITLAB_CI -u BUILDKITE -u JENKINS_URL \
     -u CIRCLECI -u TRAVIS -u TEAMCITY_VERSION -u CODEBUILD_BUILD_ID -u APPVEYOR \
-    HOME="$tmp/home" TOOLKIT_RELEASE_BASE="file://$rel" TOOLKIT_TEST_LOG="$log" \
+    HOME="$tmp/home" TEST_BASE="file://$rel" TOOLKIT_TEST_LOG="$log" \
     TEST_STDOUT=tty TEST_STDIN=pipe "${envs[@]}" \
     sh "$hooked" "$@" >"$tmp/out" 2>&1
 }
@@ -235,9 +258,9 @@ opened && fail "abriu a TUI com entrada e saída redirecionadas"
 rm -rf "${tmp:?}/home"; mkdir -p "$tmp/home"; : >"$log"
 env -u CI -u GITHUB_ACTIONS -u TF_BUILD -u TOOLKIT_NO_LAUNCH -u GITLAB_CI -u BUILDKITE -u JENKINS_URL \
   -u CIRCLECI -u TRAVIS -u TEAMCITY_VERSION -u CODEBUILD_BUILD_ID -u APPVEYOR \
-  HOME="$tmp/home" TOOLKIT_RELEASE_BASE="file://$rel" TOOLKIT_TEST_LOG="$log" \
+  HOME="$tmp/home" TEST_BASE="file://$rel" TOOLKIT_TEST_LOG="$log" \
   TEST_STDOUT=tty TEST_STDIN=pipe TEST_TTY="$fake_tty" TOOLKIT_TEST_STDOUT=tty TOOLKIT_TEST_STDIN=pipe TOOLKIT_TTY="$fake_tty" \
-  sh "$script" </dev/null >"$tmp/out" 2>&1 || fail "release normal com variáveis de teste herdadas falhou"
+  sh "$copy" </dev/null >"$tmp/out" 2>&1 || fail "release normal com variáveis de teste herdadas falhou"
 installed || fail "variáveis herdadas: não instalou"
 opened && fail "variáveis de teste herdadas forçaram a abertura da TUI no script distribuído"
 grep -qE 'TEST_STD|TOOLKIT_TTY|TOOLKIT_TEST_' "$script" && fail "o unix.sh distribuído não pode ler ganchos de teste"

@@ -230,7 +230,7 @@ func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
 			continue
 		}
 		reason := whyText(e.Why, l)
-		if e.State == StateNoPerm || e.State == StateError {
+		if e.Why != WhyOtherUser && (e.State == StateNoPerm || e.State == StateError) {
 			reason = diagfmt.T(l, "não foi lida por inteiro", "was not read in full", "no se leyó por completo")
 		}
 		lines = append(lines, fmt.Sprintf("%s: %s", e.Name, reason))

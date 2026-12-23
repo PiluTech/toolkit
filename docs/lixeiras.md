@@ -39,6 +39,12 @@ esse mesmo item. `desktop.ini` sozinho não prova nada (qualquer pasta tem um); 
 **desmarcadas** (`Evidence=false`, `why="sem-prova"`) e a tela diz "nome igual ao de uma lixeira, sem prova no conteúdo".
 `$RECYCLE.BIN` e `.Trashes` seguem marcadas (nome específico demais para ser pasta de usuário).
 
+**`.Trash` no Linux** é dividida entre usuários (`.Trash/<uid>`, especificação freedesktop). Só é apagável quando **tudo no primeiro
+nível é uma pasta comum com o nome exato do uid de quem roda** (uma `.Trash` vazia passa, mas sem prova nunca é marcada). Com pasta
+de outro uid (inclusive `01000` para o uid 1000) fica `outro-usuario`; com nome que não é número, arquivo solto, link, erro de leitura
+ou uid desconhecido fica `nao-provado`. A prova é pelo nome (em FAT/exFAT o dono do arquivo vem da montagem) e é **refeita no disco
+pelo apagar**, antes do primeiro `Remove`; o que surgir depois dela fica.
+
 Se um nome da lista aparece como o tipo errado (um link no lugar da pasta, um arquivo onde se espera pasta) a entrada vira
 `ignorado`: não é lida, não é seguida e nunca é apagável.
 
@@ -128,8 +134,8 @@ No Windows, se o `Get-Partition` de um disco falhar, as partições dele somem d
 - **Lista incompleta** (`incomplete`): erro no meio da leitura da raiz, corte em 200 000 entradas ou tempo esgotado. Volta com nota, **nunca**
   como "nenhuma lixeira", e **nada nela é apagável** (`why="lista-incompleta"`).
 - **Não apagável por inteiro** (`deletable=false`, com `why`): outro ponto de montagem dentro (`outro-ponto`), pasta não lida por inteiro
-  (`nao-lida`), leitura cortada (`leitura-cortada`), volume somente leitura, `.Trash-<uid>` de outro usuário no Linux
-  (`outro-usuario`). **Link, ponto de reanálise e item especial dentro NÃO impedem mais (PR 2)**: o apagar é item a item e remove o
+  (`nao-lida`), leitura cortada (`leitura-cortada`), volume somente leitura, `.Trash-<uid>` de outro usuário no Linux, ou `.Trash`
+  com pasta de outro usuário (`outro-usuario`), `.Trash` no Linux com algo que não se prova ser do próprio usuário (`nao-provado`). **Link, ponto de reanálise e item especial dentro NÃO impedem mais (PR 2)**: o apagar é item a item e remove o
   próprio link, sem seguir (`not_followed` continua só contando). `default_marked` é sempre `false` quando não é apagável.
 - Nome cru lido do diretório fica em `Entry.Raw` (o apagar reabre por ele); tela e JSON mostram só `Entry.Name` (escapado por
   `textsafe`); rótulo do volume, ponto de montagem e mensagens de erro também passam por `textsafe`/`jsonSafe` na saída.
@@ -264,7 +270,8 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    (`sub` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de outros
    usuários, que o toolkit não vê nem apaga. **Ao contrário**, o `.Trashes` **legível** (exFAT/FAT, sem o modo 1333 do Finder) é apagado
    por inteiro, e isso inclui as pastas de outros usuários do Mac que usaram o disco: o plano diz isso. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
-   **Linux:** só `.Trash-<uid>` do próprio uid vem marcada; a de outro usuário fica `outro-usuario` e não apagável. No macOS e no Windows,
+   **Linux:** a `.Trash-<uid>` de outro usuário fica `outro-usuario` e não apagável, e a `.Trash` só é apagável quando é toda do
+   próprio usuário (acima). No macOS e no Windows,
    onde o dono não faz sentido para esse nome, vale a regra de antes.
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
    fica no relatório. NTFS no macOS e volume somente leitura: recusa com motivo. **Somente leitura do Windows:** decidido **não** abrir

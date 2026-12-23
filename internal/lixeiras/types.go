@@ -120,7 +120,8 @@ const (
 	WhyReadOnly    = "somente-leitura"
 	WhyTruncated   = "leitura-cortada" // a leitura bateu em MaxItems ou MaxDepth: o que há dentro não foi visto por inteiro
 	WhyState       = "nao-lida"        // a pasta não foi lida por inteiro (permissão, erro, ignorada)
-	WhyOtherUser   = "outro-usuario"   // .Trash-<uid> de outro usuário (Linux): só a do próprio uid
+	WhyOtherUser   = "outro-usuario"   // .Trash-<uid>, ou .Trash com pasta, de outro usuário (Linux)
+	WhyUnproven    = "nao-provado"     // .Trash (Linux) com algo que não dá para provar que é do próprio usuário
 
 	PermPrivacy = "privacidade" // EPERM
 	PermMode    = "modo"        // EACCES
