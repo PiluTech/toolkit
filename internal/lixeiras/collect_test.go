@@ -63,6 +63,7 @@ func TestCollectLeAPastaEscolhidaEConfereAIdentidade(t *testing.T) {
 	dir, dev := realMount(t)
 	plant(t, dir)
 	_, deps := macWith(t, dir, nil, dev)
+	deps.UID = func() (int, bool) { return 501, true }
 	r := Collect(context.Background(), "darwin", deps, "", Limits{})
 	if len(r.Volumes) != 1 {
 		t.Fatalf("volumes = %+v", r.Volumes)
@@ -77,7 +78,7 @@ func TestCollectLeAPastaEscolhidaEConfereAIdentidade(t *testing.T) {
 		bytes  int64
 		marked bool
 	}{
-		"$RECYCLE.BIN": {3, 1010, true}, ".Trashes": {2, 5, true}, ".Trash-1000": {2, 7, true}, ".DS_Store": {1, 6148, false}, "._a.jpg": {1, 4096, false},
+		"$RECYCLE.BIN": {2, 1010, false}, ".Trashes": {1, 5, true}, ".Trash-1000": {2, 7, false}, ".DS_Store": {1, 6148, false}, "._a.jpg": {1, 4096, false},
 	}
 	if len(vr.Entries) != len(want) {
 		t.Fatalf("entradas = %+v", vr.Entries)

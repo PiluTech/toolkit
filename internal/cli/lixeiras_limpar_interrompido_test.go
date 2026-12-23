@@ -27,7 +27,7 @@ func TestLimparCanceladoOuConsultaQueFalhaNaPreparacao(t *testing.T) {
 	} {
 		deps, fp, _ := limparSetup(t, c.lang, false, "")
 		ctx, cancel := context.WithCancel(context.Background())
-		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool, map[string]bool) (LixPrepared, error) {
 			if c.cancelled {
 				cancel()
 				return nil, fmt.Errorf("x: %w", context.Canceled)
@@ -57,7 +57,7 @@ func TestLixResultadoComConsultaQueFalhou(t *testing.T) {
 func TestLimparDiscoQueSaiuNaPreparacao(t *testing.T) {
 	for lang, want := range map[string]string{"pt": "o disco saiu: nada foi apagado", "en": "the disk is gone: nothing was deleted", "es": "el disco salió: no se borró nada"} {
 		deps, fp, _ := limparSetup(t, lang, false, "")
-		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool, map[string]bool) (LixPrepared, error) {
 			return nil, fmt.Errorf("x: %w", lixeiras.ErrGone)
 		}
 		var out, errb strings.Builder
@@ -72,7 +72,7 @@ func TestLimparDiscoQueSaiuNaPreparacao(t *testing.T) {
 func TestLimparDiscoTrocadoNaPreparacao(t *testing.T) {
 	for lang, want := range map[string]string{"pt": "não é o que foi lido", "en": "not the one that was read", "es": "no es el que se leyó"} {
 		deps, fp, _ := limparSetup(t, lang, false, "")
-		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+		deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool, map[string]bool) (LixPrepared, error) {
 			return nil, fmt.Errorf("x: %w", lixeiras.ErrIdentity)
 		}
 		_, errOut, err := runLimparCmd(t, deps, "--sim", "--volume", "/Volumes/SSD")
@@ -114,7 +114,7 @@ func TestVolumePedidoComListagemQueFalhou(t *testing.T) {
 // Disco tirado antes de abrir pode falhar já no caminho (fs.ErrNotExist): a CLI diz o mesmo que a TUI.
 func TestLimparPontoDeMontagemQueSumiu(t *testing.T) {
 	deps, fp, _ := limparSetup(t, "", false, "")
-	deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+	deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool, map[string]bool) (LixPrepared, error) {
 		return nil, &fs.PathError{Op: "lstat", Path: "/Volumes/SSD", Err: fs.ErrNotExist}
 	}
 	_, errOut, err := runLimparCmd(t, deps, "--sim", "--volume", "/Volumes/SSD")

@@ -24,16 +24,17 @@ var (
 // Item 3: outro ponto de montagem ou link dentro = não apagável por inteiro, com o motivo, e nunca marcada.
 func TestScanOutroPontoImpedeELinkNao(t *testing.T) {
 	m := fstest.MapFS{
-		".":                   {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes":            {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes/501":        {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trashes/501/mnt":    {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 9}},
-		"$RECYCLE.BIN":        {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		"$RECYCLE.BIN/lnk":    {Mode: fs.ModeSymlink, Data: []byte("/"), Sys: fakeSys{dev: 7}},
-		".Trash-1000":         {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
-		".Trash-1000/files/a": {Data: []byte("x"), Sys: fakeSys{dev: 7}},
+		".":                           {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes":                    {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes/501":                {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trashes/501/mnt":            {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 9}},
+		"$RECYCLE.BIN":                {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		"$RECYCLE.BIN/S-1-5-21-1":     {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		"$RECYCLE.BIN/S-1-5-21-1/lnk": {Mode: fs.ModeSymlink, Data: []byte("/"), Sys: fakeSys{dev: 7}},
+		".Trash-1000":                 {Mode: fs.ModeDir | 0o755, Sys: fakeSys{dev: 7}},
+		".Trash-1000/files/a":         {Data: []byte("x"), Sys: fakeSys{dev: 7}},
 	}
-	es := scan(t, m, Options{Fold: true})
+	es := scan(t, m, Options{GOOS: "windows", SID: "S-1-5-21-1", Fold: true})
 	if e := byName(es, ".Trashes"); e.Deletable || e.DefaultMarked || e.Why != WhyOtherDevice || e.OtherDevice != 1 {
 		t.Errorf(".Trashes com outro ponto: %+v", e)
 	}
@@ -41,7 +42,7 @@ func TestScanOutroPontoImpedeELinkNao(t *testing.T) {
 	if e := byName(es, "$RECYCLE.BIN"); !e.Deletable || !e.DefaultMarked || e.Why != "" || e.NotFollowed != 1 {
 		t.Errorf("$RECYCLE.BIN com link: %+v", e)
 	}
-	if e := byName(es, ".Trash-1000"); !e.Deletable || !e.DefaultMarked || e.Why != "" {
+	if e := byName(es, ".Trash-1000"); !e.Deletable || !e.Explicit || e.Why != WhyForeign {
 		t.Errorf("sem ressalva continua apagável: %+v", e)
 	}
 }
@@ -124,12 +125,12 @@ func TestScanNomesAmbiguosPedemEvidencia(t *testing.T) {
 		"RECYCLER/S-1-5-21-5/INFO2": file(5), // XP: pasta com SID
 		"Recycled/INFO2":            file(5),
 		".Trash/1000/files/a":       file(1), ".Trash/1000/info/a.trashinfo": file(1),
-		"$RECYCLE.BIN/x": file(1), ".Trashes/501/a": file(1), // nomes inequívocos: seguem marcadas sem prova
+		"$RECYCLE.BIN/S-1-5-21-1/x": file(1), ".Trashes/501/a": file(1), // nomes inequívocos: não pedem prova
 	}
 	es := scan(t, m, Options{Fold: true})
 	for _, n := range []string{"RECYCLER", "Recycled", ".Trash", "$RECYCLE.BIN", ".Trashes"} {
-		if e := byName(es, n); e == nil || !e.DefaultMarked || !e.Deletable {
-			t.Errorf("%s deveria vir marcada: %+v", n, e)
+		if e := byName(es, n); e == nil || !Markable(*e) || !e.Deletable {
+			t.Errorf("%s deveria ser marcável: %+v", n, e)
 		}
 	}
 	if e := byName(es, "RECYCLER"); !e.Evidence {
@@ -140,7 +141,7 @@ func TestScanNomesAmbiguosPedemEvidencia(t *testing.T) {
 	es = scan(t, m, Options{Fold: true})
 	for _, n := range []string{"RECYCLER", "Recycled", ".Trash"} {
 		e := byName(es, n)
-		if e == nil || e.DefaultMarked || e.Evidence || e.Why != WhyNoEvidence {
+		if e == nil || Markable(*e) || e.Evidence || (e.Why != WhyNoEvidence && e.Why != WhyUnproven) {
 			t.Errorf("%s sem prova: %+v", n, e)
 		}
 	}

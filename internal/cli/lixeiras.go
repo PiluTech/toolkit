@@ -29,12 +29,12 @@ type LixDeps struct {
 	Limits  lixeiras.Limits
 	Now     func() time.Time
 	// PrepareBy é o Prepare da TUI, em que a tela escolhe entrada por entrada (nil = lixeiras.PrepareBy).
-	PrepareBy func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, want func(lixeiras.Entry) bool) (LixPrepared, error)
+	PrepareBy func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, want func(lixeiras.Entry) bool, chosen map[string]bool) (LixPrepared, error)
 	// Signals dá o contexto do apagar (nil = os sinais do processo: o primeiro Ctrl+C/SIGTERM/SIGHUP cancela, o segundo encerra).
 	Signals func(parent context.Context) (context.Context, func())
 	// Prepare abre o volume e lê o plano de novo (nil = lixeiras.Prepare). Os testes da CLI injetam um falso: o apagar de
 	// verdade só roda sobre volumes que o próprio teste criou.
-	Prepare func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, include map[string]bool) (LixPrepared, error)
+	Prepare func(ctx context.Context, goos string, d lixeiras.Deps, v lixeiras.Volume, lim lixeiras.Limits, include, chosen map[string]bool) (LixPrepared, error)
 }
 
 // LixPrepared é o que a CLI usa de um volume preparado (lixeiras.Prepared).

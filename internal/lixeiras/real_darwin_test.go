@@ -141,8 +141,12 @@ func TestVolumeVirtualReal(t *testing.T) {
 				got[e.Raw] = e
 			}
 			for _, name := range []string{"$RECYCLE.BIN", ".Trashes", ".Trash-1000", "System Volume Information"} {
-				items, bytes := oracle(t, filepath.Join(mount, name))
 				e, ok := got[name]
+				dir := name
+				if e.Sub != "" { // pasta compartilhada: o item é o que há dentro da pasta do dono
+					dir = e.Sub
+				}
+				items, bytes := oracle(t, filepath.Join(mount, filepath.FromSlash(dir)))
 				if !ok || e.Items != items || e.Bytes != bytes || e.State != StateOK {
 					t.Errorf("%s = %+v (o WalkDir do teste contou %d itens e %d bytes)", name, e, items, bytes)
 				}
@@ -156,7 +160,7 @@ func TestVolumeVirtualReal(t *testing.T) {
 			if e := got["System Volume Information"]; e.Deletable || e.Category != CatShowOnly {
 				t.Errorf("System Volume Information nunca é apagável: %+v", e)
 			}
-			if got["$RECYCLE.BIN"].Origin != OriginWindows || !got["$RECYCLE.BIN"].Deletable || !got["$RECYCLE.BIN"].DefaultMarked {
+			if got["$RECYCLE.BIN"].Origin != OriginWindows || !got["$RECYCLE.BIN"].Deletable || got["$RECYCLE.BIN"].DefaultMarked || !got["$RECYCLE.BIN"].Explicit {
 				t.Errorf("$RECYCLE.BIN = %+v", got["$RECYCLE.BIN"])
 			}
 			if _, ok := got["Fotos"]; ok {

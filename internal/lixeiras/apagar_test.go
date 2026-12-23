@@ -22,9 +22,9 @@ import (
 
 type spy struct{ calls atomic.Int64 }
 
-func (s *spy) remove(r *os.Root, name string) error {
+func (s *spy) remove(r *os.Root, name string, dir bool) error {
 	s.calls.Add(1)
-	return r.Remove(name)
+	return removeReal(r, name, dir)
 }
 
 // volFix monta um volume falso sobre uma pasta real, planta lixeiras e sentinelas e devolve tudo pronto para Prepare.
@@ -87,12 +87,26 @@ func (f *volFix) prepare(t *testing.T, include ...string) *Prepared {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{}, inc)
+	// os testes de mecânica do apagar escolhem também o que só sai por escolha; o dono é coberto em dono_test.go
+	p, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{}, inc, f.allChosen())
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
 	t.Cleanup(p.Close)
 	return p
+}
+
+// allChosen escolhe tudo o que a leitura de agora dá como "só por escolha".
+func (f *volFix) allChosen() map[string]bool {
+	m := map[string]bool{}
+	for _, vr := range Collect(context.Background(), "darwin", f.deps, "", Limits{}).Volumes {
+		for _, e := range vr.Entries {
+			if e.Explicit {
+				m[EntryKey(e)] = true
+			}
+		}
+	}
+	return m
 }
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
@@ -109,7 +123,7 @@ func TestApagarRemoveASelecaoEPreservaTudoFora(t *testing.T) {
 		t.Fatalf("plano = %+v", p.Items())
 	}
 	res := p.Execute(context.Background())
-	if !res.OK() || res.RemovedItems != 5 || res.RemovedBytes != 7 {
+	if !res.OK() || res.RemovedItems != 4 || res.RemovedBytes != 7 {
 		t.Fatalf("res = %+v", res)
 	}
 	if exists(f.path("$RECYCLE.BIN")) || exists(f.path(".Trash-1000")) {
@@ -169,7 +183,7 @@ func TestParseIncluir(t *testing.T) {
 func TestApagarPastaDeTopoTrocadaPorLinkNaoSegue(t *testing.T) {
 	f := newVolFixture(t)
 	check := f.sentinels(t)
-	f.put(t, "$RECYCLE.BIN/S-1/$I1", "i")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/$I1", "i")
 	p := f.prepare(t)
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "$RECYCLE.BIN" {
@@ -197,7 +211,7 @@ func TestApagarPastaDeTopoTrocadaPorLinkNaoSegue(t *testing.T) {
 func TestApagarPastaDeTopoTrocadaDepoisDoPlano(t *testing.T) {
 	f := newVolFixture(t)
 	check := f.sentinels(t)
-	f.put(t, "$RECYCLE.BIN/S-1/$I1", "i")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/$I1", "i")
 	p := f.prepare(t)
 	_ = os.RemoveAll(f.path("$RECYCLE.BIN"))
 	if err := os.Symlink("Fotos", f.path("$RECYCLE.BIN")); err != nil {
@@ -213,15 +227,15 @@ func TestApagarPastaDeTopoTrocadaDepoisDoPlano(t *testing.T) {
 // A pasta recriada (outra com o mesmo nome) não é a do plano: a identidade muda e ela não é apagada.
 func TestApagarPastaRecriadaNaoEhADoPlano(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/$I1", "i")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/$I1", "i")
 	p := f.prepare(t)
 	// a pasta antiga vai para o lado (o inode dela continua ocupado: em ext4 um RemoveAll deixaria o novo reaproveitá-lo)
 	if err := os.Rename(f.path("$RECYCLE.BIN"), f.path("lado")); err != nil {
 		t.Fatal(err)
 	}
-	f.put(t, "$RECYCLE.BIN/novo-do-usuario.txt", "importante")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/novo-do-usuario.txt", "importante")
 	res := p.Execute(context.Background())
-	if res.OK() || res.Items[0].Reason != LeftChanged || !exists(f.path("$RECYCLE.BIN/novo-do-usuario.txt")) {
+	if res.OK() || res.Items[0].Reason != LeftChanged || !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/novo-do-usuario.txt")) {
 		t.Fatalf("res = %+v", res.Items)
 	}
 }
@@ -234,9 +248,9 @@ func TestApagarLinkDentroRemoveSoOLink(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "fora.txt"), []byte("fora"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.put(t, "$RECYCLE.BIN/S-1/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	for name, target := range map[string]string{"l-dentro": "../../Fotos", "l-fora": outside, "l-abs": f.path("Fotos"), "l-pendurado": "nao-existe", "l-arq": "../../leia-me.txt"} {
-		if err := os.Symlink(target, f.path("$RECYCLE.BIN/S-1/"+name)); err != nil {
+		if err := os.Symlink(target, f.path("$RECYCLE.BIN/S-1-5-21-1/"+name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -257,16 +271,16 @@ func TestApagarLinkDentroRemoveSoOLink(t *testing.T) {
 // No meio da árvore: a subpasta "a" é trocada entre o Lstat e o OpenRoot. O descritor aberto tem de ser o que o Lstat viu.
 func TestApagarSubpastaTrocadaPorLinkInternoNaoSegue(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a/x", "x")
 	p := f.prepare(t)
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "a" {
 			return
 		}
-		_ = os.RemoveAll(f.path("$RECYCLE.BIN/S-1/a"))
+		_ = os.RemoveAll(f.path("$RECYCLE.BIN/S-1-5-21-1/a"))
 		// o alvo nasce AGORA (não está na lista de nomes lida): o link para ele fica DENTRO da mesma raiz, e o os.Root o seguiria
-		f.put(t, "$RECYCLE.BIN/S-1/alvo/protegido", "p")
-		_ = os.Symlink("alvo", f.path("$RECYCLE.BIN/S-1/a"))
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/alvo/protegido", "p")
+		_ = os.Symlink("alvo", f.path("$RECYCLE.BIN/S-1-5-21-1/a"))
 	}
 	p.deps = f.deps
 	res := p.Execute(context.Background())
@@ -280,7 +294,7 @@ func TestApagarSubpastaTrocadaPorLinkInternoNaoSegue(t *testing.T) {
 	if res.OK() {
 		t.Error("troca no meio tem de dar não-OK")
 	}
-	if b, err := os.ReadFile(f.path("$RECYCLE.BIN/S-1/alvo/protegido")); err != nil || string(b) != "p" {
+	if b, err := os.ReadFile(f.path("$RECYCLE.BIN/S-1-5-21-1/alvo/protegido")); err != nil || string(b) != "p" {
 		t.Errorf("o alvo do link foi tocado: %q %v", b, err)
 	}
 }
@@ -288,14 +302,14 @@ func TestApagarSubpastaTrocadaPorLinkInternoNaoSegue(t *testing.T) {
 // A subpasta é trocada por OUTRA pasta real com o mesmo nome (conteúdo novo do usuário): não é a do plano, e o que há nela fica.
 func TestApagarSubpastaRecriadaNoMeioNaoApagaOConteudoNovo(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/S-1/a/x", "x")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a/x", "x")
 	p := f.prepare(t)
 	f.deps.beforeOpen = func(_ *os.Root, name string) {
 		if name != "a" {
 			return
 		}
-		_ = os.Rename(f.path("$RECYCLE.BIN/S-1/a"), f.path("lado-a"))
-		f.put(t, "$RECYCLE.BIN/S-1/a/novo", "do-usuario")
+		_ = os.Rename(f.path("$RECYCLE.BIN/S-1-5-21-1/a"), f.path("lado-a"))
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a/novo", "do-usuario")
 	}
 	p.deps = f.deps
 	res := p.Execute(context.Background())
@@ -303,21 +317,21 @@ func TestApagarSubpastaRecriadaNoMeioNaoApagaOConteudoNovo(t *testing.T) {
 	for _, l := range res.Items[0].Left {
 		found = found || l.Code == LeftChanged
 	}
-	if !found || !exists(f.path("$RECYCLE.BIN/S-1/a/novo")) {
+	if !found || !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/a/novo")) {
 		t.Fatalf("a pasta nova tinha de ficar intacta: %+v", res.Items[0])
 	}
 }
 
 func TestApagarFalhaNoMeioSegueNosOutros(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/a", "a")
-	f.put(t, "$RECYCLE.BIN/b", "b")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/b", "b")
 	f.put(t, ".Trash-1000/files/c", "c")
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if name == "a" {
 			return &fs.PathError{Op: "removeat", Path: name, Err: syscall.EACCES}
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p := f.prepare(t)
 	res := p.Execute(context.Background())
@@ -336,7 +350,7 @@ func TestApagarFalhaNoMeioSegueNosOutros(t *testing.T) {
 	if rec == nil || tr == nil || rec.Status != StatusPartial || len(rec.Left) == 0 || rec.Left[0].Code != LeftPerm || tr.Status != StatusDone {
 		t.Fatalf("items = %+v", res.Items)
 	}
-	if !exists(f.path("$RECYCLE.BIN/a")) || exists(f.path("$RECYCLE.BIN/b")) || exists(f.path(".Trash-1000")) {
+	if !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/a")) || exists(f.path("$RECYCLE.BIN/S-1-5-21-1/b")) || exists(f.path(".Trash-1000")) {
 		t.Error("o que ficou/saiu não bate com o relatório")
 	}
 	if !exists(f.path("$RECYCLE.BIN")) {
@@ -346,7 +360,7 @@ func TestApagarFalhaNoMeioSegueNosOutros(t *testing.T) {
 
 func TestApagarCtrlCParaEntreItens(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	f.put(t, ".Trash-1000/files/c", "c")
 	p := f.prepare(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -360,7 +374,7 @@ func TestApagarCtrlCParaEntreItens(t *testing.T) {
 			t.Errorf("item %+v", it)
 		}
 	}
-	if !exists(f.path("$RECYCLE.BIN/a")) || !res.Measured {
+	if !exists(f.path("$RECYCLE.BIN/S-1-5-21-1/a")) || !res.Measured {
 		t.Errorf("nada devia ter saído; a medida final roda mesmo cancelado: %+v", res)
 	}
 }
@@ -368,16 +382,16 @@ func TestApagarCtrlCParaEntreItens(t *testing.T) {
 func TestApagarCtrlCDentroDaPasta(t *testing.T) {
 	f := newVolFixture(t)
 	for i := 0; i < 300; i++ {
-		f.put(t, "$RECYCLE.BIN/S-1/f"+strconv.Itoa(i), "x")
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/f"+strconv.Itoa(i), "x")
 	}
 	p := f.prepare(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	n := 0
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if n++; n == 10 {
 			cancel()
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p.deps = f.deps
 	res := p.Execute(ctx)
@@ -395,13 +409,13 @@ func TestApagarCtrlCDentroDaPasta(t *testing.T) {
 // Já saiu antes de o Remove chegar (FAT/exFAT remove o ._x junto com o x): não é falha.
 func TestApagarJaSaiuNaoEhFalha(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/x", "x")
-	f.put(t, "$RECYCLE.BIN/._x", "ad")
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/x", "x")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/._x", "ad")
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if name == "x" {
 			_ = r.Remove("._x")
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p := f.prepare(t)
 	res := p.Execute(context.Background())
@@ -500,15 +514,15 @@ func TestLinuxTrashDeOutroUIDNaoVemMarcada(t *testing.T) {
 		t.Errorf("a do próprio uid vem marcada: %+v", own)
 	}
 	for _, n := range []string{".Trash-1001", ".Trash-01000"} {
-		if e := byName(es, n); e == nil || e.Deletable || e.DefaultMarked || e.Why != WhyOtherUser {
+		if e := byName(es, n); e == nil || !e.Explicit || e.DefaultMarked || e.Why != WhyForeign {
 			t.Errorf("%s: %+v", n, e)
 		}
 	}
-	// no macOS e no Windows o dono não faz sentido: segue a regra de antes
+	// no macOS e no Windows não há como provar o dono: nenhuma vem marcada
 	for _, goos := range []string{"darwin", "windows"} {
 		es = scan(t, m, Options{Fold: true, GOOS: goos})
-		if e := byName(es, ".Trash-1001"); e == nil || !e.DefaultMarked {
-			t.Errorf("%s: .Trash-1001 deveria seguir marcada: %+v", goos, e)
+		if e := byName(es, ".Trash-1001"); e == nil || e.DefaultMarked || !e.Explicit {
+			t.Errorf("%s: .Trash-1001 só por escolha: %+v", goos, e)
 		}
 	}
 	// Linux sem uid conhecido: nenhuma é "do próprio usuário"
@@ -551,13 +565,13 @@ func TestSameSelection(t *testing.T) {
 
 func TestRescanDetectaCrescimento(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	p := f.prepare(t)
 	if ch, err := p.Rescan(context.Background()); err != nil || ch {
 		t.Fatalf("sem mudança: %v %v", ch, err)
 	}
 	for i := 0; i < 400; i++ {
-		f.put(t, "$RECYCLE.BIN/n"+strconv.Itoa(i), "x")
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/n"+strconv.Itoa(i), "x")
 	}
 	if ch, err := p.Rescan(context.Background()); err != nil || !ch {
 		t.Fatalf("cresceu muito: changed=%v err=%v", ch, err)
@@ -566,12 +580,12 @@ func TestRescanDetectaCrescimento(t *testing.T) {
 
 func TestRescanPastaTrocadaMudou(t *testing.T) {
 	f := newVolFixture(t)
-	f.put(t, "$RECYCLE.BIN/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	p := f.prepare(t)
 	if err := os.Rename(f.path("$RECYCLE.BIN"), f.path("lado")); err != nil {
 		t.Fatal(err)
 	}
-	f.put(t, "$RECYCLE.BIN/a", "a")
+	f.put(t, "$RECYCLE.BIN/S-1-5-21-1/a", "a")
 	if ch, err := p.Rescan(context.Background()); err != nil || !ch {
 		t.Fatalf("pasta recriada tem de mudar a identidade: changed=%v err=%v", ch, err)
 	}
@@ -611,8 +625,8 @@ func TestSameSelectionPercebePastaRecriadaComOMesmoInode(t *testing.T) {
 }
 
 func TestSubpastaVaziaNaoEntraNoPlano(t *testing.T) {
-	es := []Entry{{Raw: ".Trashes", Sub: ".Trashes/501", Deletable: true, DefaultMarked: true, Items: 0}, {Raw: ".Trashes", Sub: ".Trashes/501", Deletable: true, DefaultMarked: true, Items: 2}}
-	if got := Select(es, nil); len(got) != 1 || got[0].Items != 2 {
+	es := []Entry{{Raw: ".Trashes", Sub: ".Trashes/501", OtherSubs: true, Deletable: true, DefaultMarked: true, Items: 0}, {Raw: ".Trashes", Sub: ".Trashes/501", OtherSubs: true, Deletable: true, DefaultMarked: true, Items: 2}}
+	if got := Select(es, nil, nil); len(got) != 1 || got[0].Items != 2 {
 		t.Errorf("Select = %+v", got)
 	}
 }

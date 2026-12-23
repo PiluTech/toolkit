@@ -32,6 +32,8 @@ var (
 	ErrLixInterrupted = errors.New("lixeiras: interrompido antes de apagar")
 	// ErrLixNoPlan: não há plano preparado com esse ID (nada foi apagado).
 	ErrLixNoPlan = errors.New("lixeiras: sem plano")
+	// ErrLixStale: há uma leitura mais nova do que a da tela (uma cancelada com Esc chegou ao backend): nada se planeja sobre ela.
+	ErrLixStale = errors.New("lixeiras: a leitura mudou")
 )
 
 // LixEntry é uma pasta (ou arquivo) da lista fechada, achada na raiz de um disco. Os textos já vêm limpos e na língua da aba.
@@ -45,6 +47,8 @@ type LixEntry struct {
 	Truncated bool   // "pelo menos"
 	Marked    bool   // vem marcada por padrão (lixeira)
 	Markable  bool   // dá para marcar
+	Explicit  bool   // de outra conta ou computador: só marcada uma a uma, e a marca não sobrevive a uma nova leitura
+	Tag       string // etiqueta curta das Explicit, mostrada logo depois do nome
 	Note      string // por que não dá para marcar (ou a ressalva), vazio = nenhuma
 }
 
@@ -67,6 +71,8 @@ type LixVolume struct {
 
 // LixInfo é o que a aba carrega.
 type LixInfo struct {
+	// Read identifica a leitura: o Plan só vale sobre a mesma que a tela aceitou e mostra.
+	Read    int
 	OS      string
 	Volumes []LixVolume
 	// Skipped: leituras que não deram (comando ausente, permissão). Com volumes vazios, "nenhum disco" seria mentira.
@@ -83,6 +89,7 @@ type LixPlan struct {
 	Volume  string // nome do disco, para o título
 	Token   string
 	TokenOK bool
+	Others  string // quantas são de outra conta ou computador e de que id (vazio = nenhuma)
 }
 
 // LixResult é o que o apagar fez, já resumido.
@@ -106,7 +113,8 @@ type LixExec struct {
 // abre o volume, prova a identidade, lê o plano de novo e só então apaga, e é chamado depois da confirmação digitada.
 type LixBackend interface {
 	Load(ctx context.Context) (LixInfo, error)
-	Plan(volID string, entryIDs []string) (LixPlan, error)
+	// chosenIDs são os itens Explicit que a PESSOA marcou; ErrLixStale se read não é a última leitura.
+	Plan(read int, volID string, entryIDs, chosenIDs []string) (LixPlan, error)
 	Execute(ctx context.Context, planID string) (LixExec, error)
 }
 
@@ -348,11 +356,12 @@ func (t *LixTab) onLoaded(m lixLoadedMsg) {
 			cur[k] = true
 			if !t.seen[k] {
 				t.seen[k] = true
-				if e.Marked && e.Markable {
+				if e.Marked && e.Markable && !e.Explicit {
 					t.marked[k] = true
 				}
 			}
-			if !e.Markable {
+			// escolha de outra conta não passa de uma leitura para a outra: o disco no mesmo ponto pode ser outro
+			if !e.Markable || e.Explicit {
 				delete(t.marked, k)
 			}
 		}
@@ -416,6 +425,7 @@ func cleanLixInfo(i LixInfo) LixInfo {
 		es := make([]LixEntry, len(v.Entries))
 		for n, e := range v.Entries {
 			e.Name, e.Category, e.Origin, e.Note = textsafe.Line(e.Name), textsafe.Line(e.Category), textsafe.Line(e.Origin), textsafe.Line(e.Note)
+			e.Tag = textsafe.Line(e.Tag)
 			es[n] = e
 		}
 		v.Entries = es
@@ -503,6 +513,7 @@ func (t *LixTab) buildConfirm() *Confirm {
 	c.Summary = fmt.Sprintf(t.tr("%s: %d pasta(s), %d itens, %s. Não há como desfazer.", "%s: %d folder(s), %d items, %s. There is no undo.", "%s: %d carpeta(s), %d elementos, %s. No hay forma de deshacer."),
 		textsafe.Line(p.Volume), p.Entries, p.Items, diagfmt.Bytes(p.Bytes, false, t.lang))
 	c.Text = p.Text
+	c.Warn = p.Others
 	return c
 }
 
@@ -627,7 +638,7 @@ func (t *LixTab) markWhere(v LixVolume, f func(LixEntry) bool) {
 	for _, e := range v.Entries {
 		kk := t.mkey(v.ID, e.ID)
 		delete(t.marked, kk)
-		if e.Markable && f(e) {
+		if e.Markable && !e.Explicit && f(e) {
 			t.marked[kk] = true
 		}
 	}
@@ -651,11 +662,20 @@ func (t *LixTab) planKey(v LixVolume, confirm bool) tea.Cmd {
 		t.setNotice(t.tr("Marque ao menos uma pasta (espaço, b ou t).", "Mark at least one folder (space, b or t).", "Marque al menos una carpeta (espacio, b o t)."), false)
 		return nil
 	}
-	p, err := t.be.Plan(v.ID, ids)
+	var chosen []string
+	for _, e := range v.Entries {
+		if e.Explicit && e.Markable && t.marked[t.mkey(v.ID, e.ID)] {
+			chosen = append(chosen, e.ID)
+		}
+	}
+	p, err := t.be.Plan(t.info.Read, v.ID, ids, chosen)
 	if err != nil {
-		if errors.Is(err, ErrLixGone) {
+		switch {
+		case errors.Is(err, ErrLixStale):
+			t.setNotice(t.tr("A leitura mudou: nada foi apagado. Tecle c para ler de novo.", "The reading changed: nothing was deleted. Press c to read again.", "La lectura cambió: no se borró nada. Pulse c para leer de nuevo."), true)
+		case errors.Is(err, ErrLixGone):
 			t.setNotice(t.tr("O disco saiu: nada foi apagado. Tecle c para ler de novo.", "The disk is gone: nothing was deleted. Press c to read again.", "El disco salió: no se borró nada. Pulse c para leer de nuevo."), true)
-		} else {
+		default:
 			t.setNotice(t.tr("erro: ", "error: ", "error: ")+err.Error(), true)
 		}
 		return nil
@@ -775,7 +795,7 @@ func (t *LixTab) HelpKeys() []KeyDef {
 		navDef("Enter", "", t.tr("abre o disco sob o cursor (os apagados são recusados, com o motivo).", "opens the disk under the cursor (dimmed ones are refused, with the reason).", "abre el disco bajo el cursor (los atenuados se rechazan, con el motivo).")),
 		act("espaço").says(t.tr("marca ou desmarca a pasta (o que só é mostrado não marca).", "marks or unmarks the folder (show-only items cannot be marked).", "marca o desmarca la carpeta (lo que solo se muestra no se marca).")),
 		act("b").says(t.tr("marca só as lixeiras (o que vem marcado por padrão).", "marks only the trash folders (what comes marked by default).", "marca solo las papeleras (lo que viene marcado por defecto).")),
-		act("t").says(t.tr("marca tudo o que dá para marcar, restos de sistema inclusive.", "marks everything that can be marked, system leftovers included.", "marca todo lo que se puede marcar, restos del sistema incluidos.")),
+		act("t").says(t.tr("marca tudo o que dá para marcar, restos de sistema inclusive; o que é de outra conta ou computador só se marca um a um.", "marks everything that can be marked, system leftovers included; what belongs to another account or computer is only marked one by one.", "marca todo lo que se puede marcar, restos del sistema incluidos; lo de otra cuenta u ordenador solo se marca uno a uno.")),
 		act("p").says(t.tr("mostra o plano do que está marcado, sem apagar nada.", "shows the plan of what is marked, deleting nothing.", "muestra el plan de lo marcado, sin borrar nada.")),
 		act("r").says(t.tr("abre a confirmação: apagar de vez exige digitar o nome do disco e Enter. Não há como desfazer.", "opens the confirmation: deleting for good requires typing the disk name and Enter. There is no undo.", "abre la confirmación: borrar definitivamente exige escribir el nombre del disco y Enter. No hay forma de deshacer.")),
 		act("c").says(t.tr("lê os discos de novo.", "reads the disks again.", "lee los discos de nuevo.")),
@@ -1028,6 +1048,9 @@ func (t *LixTab) entriesLines(w, h int) []string {
 			name = t.theme.Bold().Render(name)
 		}
 		line := " " + cursor + " " + box + " " + name
+		if e.Explicit && e.Tag != "" {
+			line += " · " + e.Tag
+		}
 		what := e.Category + " · " + e.Origin
 		if !narrow {
 			line += "  " + t.theme.Muted().Render("["+what+"]")

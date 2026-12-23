@@ -63,11 +63,11 @@ func TestScanContaItensEBytes(t *testing.T) {
 		t.Fatalf("achou %d entradas, quer 4 (lixeira Windows, .Trashes, .DS_Store, ._a.jpg): %+v", len(es), es)
 	}
 	r := byName(es, "$RECYCLE.BIN")
-	// itens = tudo que some junto: S-1-5-21-1 (pasta) + $I + $R + desktop.ini
-	if r == nil || r.Items != 4 || r.Bytes != 1139 || r.Kind != "pasta" || r.State != StateOK || !r.Deletable || !r.DefaultMarked || r.Origin != OriginWindows {
+	// itens = o que há dentro da pasta da conta: $I + $R (o desktop.ini solto em cima fica)
+	if r == nil || r.Items != 2 || r.Bytes != 1010 || r.Kind != "pasta" || r.State != StateOK || !r.Deletable || r.Origin != OriginWindows {
 		t.Errorf("$RECYCLE.BIN = %+v", r)
 	}
-	if tr := byName(es, ".Trashes"); tr == nil || tr.Items != 2 || tr.Bytes != 5 || tr.Origin != OriginMac {
+	if tr := byName(es, ".Trashes"); tr == nil || tr.Items != 1 || tr.Bytes != 5 || tr.Origin != OriginMac {
 		t.Errorf(".Trashes = %+v", tr)
 	}
 	if ds := byName(es, ".DS_Store"); ds == nil || ds.Kind != "arquivo" || ds.Items != 1 || ds.Bytes != 6148 || ds.DefaultMarked || !ds.Deletable {
@@ -139,8 +139,8 @@ func TestScanNaoSegueNemAtravessa(t *testing.T) {
 	if e == nil {
 		t.Fatal("sem .Trashes")
 	}
-	// contam: 501, a, lnk, junc, fifo = 5 itens; mnt é outro dispositivo (não conta e não entra)
-	if e.Items != 5 || e.Bytes != 10 || e.NotFollowed != 3 || e.OtherDevice != 1 || e.State != StateOK {
+	// contam: a, lnk, junc, fifo = 4 itens; mnt é outro dispositivo (não conta e não entra)
+	if e.Items != 4 || e.Bytes != 10 || e.NotFollowed != 3 || e.OtherDevice != 1 || e.State != StateOK {
 		t.Errorf("e = %+v", e)
 	}
 }
@@ -251,7 +251,7 @@ func TestScanDiscoRealLinkParaFora(t *testing.T) {
 	}
 	es := scan(t, realRoot(t, vol), Options{Fold: true})
 	tr := byName(es, ".Trashes")
-	if tr == nil || tr.Items != 3 || tr.Bytes != 7 || tr.NotFollowed != 1 {
+	if tr == nil || tr.Items != 2 || tr.Bytes != 7 || tr.NotFollowed != 1 {
 		t.Errorf(".Trashes = %+v (o link para fora conta como 1 item e não é seguido)", tr)
 	}
 	rb := byName(es, "$RECYCLE.BIN")
@@ -294,7 +294,7 @@ func TestScanDiretorioMaiorQueOLote(t *testing.T) {
 		m[".Trashes/501/f"+strconv.Itoa(i)] = file(2)
 	}
 	e := byName(scan(t, m, Options{Fold: true}), ".Trashes")
-	want := dirBatch*2 + 37 + 1 // os arquivos e a pasta 501
+	want := dirBatch*2 + 37 // os arquivos dentro da pasta 501
 	if e == nil || e.Items != want || e.Bytes != int64(2*(dirBatch*2+37)) || e.Truncated {
 		t.Errorf("e = %+v, quer %d itens", e, want)
 	}

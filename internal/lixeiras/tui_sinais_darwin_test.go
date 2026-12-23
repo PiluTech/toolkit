@@ -174,8 +174,17 @@ func runSinaisNumPty(t *testing.T, sigs []syscall.Signal) {
 	wait(0, "TKSIG") // a lista de discos foi lida
 	// as teclas são tratadas em ordem; só o que lê o disco (abrir, plano) precisa ser esperado
 	wait(send("\r"), ".Trash-1003") // abre o disco
-	wait(send("r"), "desfazer")     // o plano das pastas marcadas, com a confirmação
-	send("TKSIG\r")                 // confirma pelo nome: o apagar começa
+	// no macOS essas lixeiras não são da conta atual: vêm desmarcadas e se marcam uma a uma, na ordem da leitura
+	marks := ""
+	for _, e := range rep.Volumes[0].Entries {
+		if e.Explicit && lixeiras.Markable(e) {
+			marks += " "
+		}
+		marks += "\x1b[B"
+	}
+	send(marks)
+	wait(send("r"), "desfazer") // o plano das pastas marcadas, com a confirmação
+	send("TKSIG\r")             // confirma pelo nome: o apagar começa
 
 	var pid int
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {

@@ -70,39 +70,20 @@ func TestPlanoDizQueNaoHaComoDesfazerNosTresIdiomas(t *testing.T) {
 	}
 }
 
-// .Trashes legível (exFAT/FAT) é apagado por inteiro e inclui as pastas de outros usuários do Mac: o plano diz isso.
-func TestPlanoTrashesLegivelAvisaDeOutrosUsuarios(t *testing.T) {
-	v := Volume{Label: "SSD", Mount: "/Volumes/SSD", FS: "exfat"}
-	whole := []Entry{{Name: ".Trashes", Pattern: ".Trashes", Category: CatTrash, Origin: OriginMac, Items: 3, Bytes: 10}}
-	own := []Entry{{Name: ".Trashes", Pattern: ".Trashes", Sub: ".Trashes/501", Category: CatTrash, Origin: OriginMac, Items: 3, Bytes: 10}}
-	other := []Entry{{Name: "$RECYCLE.BIN", Pattern: "$RECYCLE.BIN", Category: CatTrash, Origin: OriginWindows, Items: 1}}
-	for lang, want := range map[diagfmt.Lang]string{diagfmt.PT: "outros usuários", diagfmt.EN: "other Mac users", diagfmt.ES: "otros usuarios"} {
-		if got := PlanText(v, whole, lang); !strings.Contains(got, want) {
-			t.Errorf("%v: .Trashes inteiro sem aviso de outros usuários:\n%s", lang, got)
-		}
-		if got := PlanText(v, other, lang); strings.Contains(got, want) {
-			t.Errorf("%v: aviso fora do lugar:\n%s", lang, got)
-		}
-		if got := PlanText(v, own, lang); strings.Contains(got, trashesWholeNote(lang)) {
-			t.Errorf("%v: aviso do .Trashes inteiro numa subpasta própria:\n%s", lang, got)
-		}
-	}
-}
-
 // Ctrl+C é conferido a cada item: cancelado no 3º Remove, não sai mais do que um item de folga (antes eram até 64).
 func TestApagarCtrlCConferidoACadaItem(t *testing.T) {
 	f := newVolFixture(t)
 	for i := 0; i < 200; i++ {
-		f.put(t, "$RECYCLE.BIN/S-1/f"+strconv.Itoa(i), "x")
+		f.put(t, "$RECYCLE.BIN/S-1-5-21-1/f"+strconv.Itoa(i), "x")
 	}
 	p := f.prepare(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	n := 0
-	f.deps.remove = func(r *os.Root, name string) error {
+	f.deps.remove = func(r *os.Root, name string, dir bool) error {
 		if n++; n == 3 {
 			cancel()
 		}
-		return r.Remove(name)
+		return removeReal(r, name, dir)
 	}
 	p.deps = f.deps
 	res := p.Execute(ctx)

@@ -43,10 +43,11 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 **Lixeiras (`internal/lixeiras`)**
 - Só volumes externos provados; na dúvida, recusa. Nunca o disco do sistema nem outro volume do mesmo disco físico.
 - A lista de nomes é fechada (`classify.go`). `System Volume Information`, `lost+found` e `FOUND.nnn` só aparecem, nunca são apagados.
-- Nunca seguir link nem reparse point. Só `apagar.go` remove, item a item pelo `os.Root`, reconferindo a identidade.
+- Nunca seguir link nem reparse point. Só `apagar.go` decide o que sai, item a item, reconferindo a identidade: arquivo e link pelo `os.Root`; pasta por `rmdir_unix.go`/`rmdir_windows.go`, que só tiram pasta vazia (no Windows, por caminho).
 - Lista incompleta (erro, corte ou prazo) não tem nada apagável, e pasta cortada ou não lida também não: não se apaga o que não foi visto.
 - Outro ponto de montagem ou dispositivo dentro da pasta nunca é atravessado nem apagado.
-- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). No Linux, a `.Trash-<uid>` só do próprio usuário é apagável, e a `.Trash` só quando tudo no primeiro nível é a pasta do próprio uid (na dúvida ou sem ler, recusa); o apagar refaz a prova no disco.
+- Só se marca lixeira com prova no conteúdo quando o nome é ambíguo (`RECYCLER`, `RECYCLED`, `.Trash`). 
+- Nunca marcar sozinho lixeira que não é da conta atual: `.Trash`, `.Trashes`, `$RECYCLE.BIN` e `RECYCLER` se separam por uid/SID; a de outra conta, de outro sistema ou vista como root só sai por escolha (`--outra-conta` ou espaço, um a um). O uid se repete entre computadores, então o texto não promete "é sua". Sem prova do dono, recusa; o apagar refaz a prova.
 - Recusa imagem de disco, partição EFI/Recovery/reservada e volume sem UUID.
 - Só apaga depois da confirmação digitada com o nome do volume; `--sim` só junto de `--volume`, e sem terminal nem `--sim` recusa. Plano que mudou é mostrado de novo (com `--sim`, recusa).
 
@@ -92,7 +93,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 ## Armadilhas
 
 - No Windows o `TERM` não existe: não use para decidir se abre a TUI.
-- `win.ps1` é só ASCII (o PowerShell 5.1 lê sem BOM como ANSI), usa `throw` e nunca `exit`, e grava o PATH pelo registro, nunca por `SetEnvironmentVariable('Path')`. O `win_test.ps1` não roda no gate: rode na VM antes da release.
+- `win.ps1` é só ASCII (o PowerShell 5.1 lê sem BOM como ANSI), usa `throw` e nunca `exit`, e grava o PATH pelo registro, nunca por `SetEnvironmentVariable('Path')`. O `win_test.ps1` não roda no `check.sh` (o Mac não tem PowerShell): roda no job `windows-latest` do CI.
 - `unix.sh` executa tudo em `main()` na última linha (download cortado não roda nada).
 - Todo comando de apt, dnf, pacman e brew leva `LC_ALL=C`: a classificação de erro lê o texto.
 - `sudo -n` sem credencial é `ErrNotElevated`, não travamento esperando senha.

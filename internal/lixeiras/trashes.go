@@ -115,6 +115,6 @@ func scanOwnTrashes(ctx context.Context, fsys Tree, name string, rootDev uint64,
 		return false, nil //nolint:nilerr // não dá para abrir a subpasta própria: a entrada fica não lida e não apagável
 	}
 	defer func() { _ = closeSub() }()
-	e.Sub, e.OtherSubs, e.NoRead, e.ident = name+"/"+uid, true, false, sfi
+	e.Sub, e.Owner, e.OtherSubs, e.NoRead, e.ident = name+"/"+uid, uid, true, false, sfi
 	return true, walk(ctx, sub, ".", rootDev, rootKnown, o.Limits, e)
 }

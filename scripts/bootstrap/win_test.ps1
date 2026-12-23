@@ -106,9 +106,16 @@ function Write-Release($tamper) {
 function Invoke-Bootstrap($dest, $extra) {
     $env:TOOLKIT_INSTALL_DIR = $dest
     $env:TOOLKIT_NO_PATH = '1'
+    return ((Invoke-Script (@($copy) + $extra) "$root\out.txt") -eq 0)
+}
+
+# Roda um script noutro processo com a saida num arquivo e devolve o exit code. No PowerShell 5.1, redirecionar o stderr
+# de um processo com ErrorActionPreference=Stop vira erro fatal antes de o exit code ser lido: aqui vale 'Continue'.
+function Invoke-Script($argv, $out) {
+    $ErrorActionPreference = 'Continue'
     $exe = (Get-Process -Id $PID).Path
-    & $exe -NoProfile -File $copy @extra *> "$root\out.txt"
-    return ($LASTEXITCODE -eq 0)
+    & $exe -NoProfile -File @argv *> $out
+    return $LASTEXITCODE
 }
 
 # O script distribuido nao tem base de teste: a release falsa entra numa COPIA, que redefine Get-ReleaseBase antes da
@@ -161,8 +168,7 @@ try {
     Remove-Item Env:\TOOLKIT_VERSION
     if ($outV -notmatch 'releases/download/v0\.4\.0-rc\.1') { Fail "dry-run sem a versao do -Versao: $outV" }
     if ($outV -notmatch 'versao v0\.4\.0-rc\.1') { Fail "dry-run nao mostra a versao: $outV" }
-    & $exe -NoProfile -File $script -DryRun -Versao *> "$root\out2.txt"
-    if ($LASTEXITCODE -eq 0) { Fail '-Versao sem valor foi aceito' }
+    if ((Invoke-Script @($script, '-DryRun', '-Versao') "$root\out2.txt") -eq 0) { Fail '-Versao sem valor foi aceito' }
 
     # 4c. formato da tag (mesma regra do release.yml): v opcional + X.Y.Z + sufixo opcional; '.' e '..' nao passam
     foreach ($bad in @('.', '..', '...', 'v..', 'v1', 'v1.2', 'v1.2.3.', 'v1.2.3-', 'v1.2.3-rc..1', 'v1.2.3-.rc', 'v1.2.3+x', 'v1.2.3/x', 'x1.2.3', 'v1.2.3-rc.1/..')) {
@@ -174,10 +180,9 @@ try {
 
     # 5. versao invalida
     $env:TOOLKIT_VERSION = 'v1/../x'
-    $exe = (Get-Process -Id $PID).Path
-    & $exe -NoProfile -File $script -DryRun *> "$root\out.txt"
+    $code = Invoke-Script @($script, '-DryRun') "$root\out.txt"
     Remove-Item Env:\TOOLKIT_VERSION
-    if ($LASTEXITCODE -eq 0) { Fail 'versao invalida foi aceita' }
+    if ($code -eq 0) { Fail 'versao invalida foi aceita' }
 
     Write-Host 'ok win_test'
 } finally {

@@ -43,7 +43,7 @@ func limparSetup(t *testing.T, lang string, interactive bool, stdin string) (Dep
 	fp := &fakePrep{items: []lixeiras.Entry{lixReport().Volumes[0].Entries[0]}}
 	fp.result = &lixeiras.Result{Volume: lixReport().Volumes[0].Volume, Items: []lixeiras.ItemResult{{Name: "$RECYCLE.BIN", Status: lixeiras.StatusDone, RemovedItems: 3, RemovedBytes: 1010}}, RemovedItems: 3, RemovedBytes: 1010, FreeBefore: 1000, FreeAfter: 3000, Measured: true}
 	prepares := 0
-	deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool) (LixPrepared, error) {
+	deps.Lixeiras.Prepare = func(context.Context, string, lixeiras.Deps, lixeiras.Volume, lixeiras.Limits, map[string]bool, map[string]bool) (LixPrepared, error) {
 		prepares++
 		return fp, nil
 	}

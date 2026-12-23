@@ -37,7 +37,7 @@ func TestVolumeRecusadoChegaAZeroRemocoes(t *testing.T) {
 			if err := volumeGate("darwin", v); !errors.Is(err, ErrGate) {
 				t.Fatalf("o volume passou no portão: %v", err)
 			}
-			if _, err := Prepare(context.Background(), "darwin", Deps{}, v, Limits{}, nil); !errors.Is(err, ErrGate) {
+			if _, err := Prepare(context.Background(), "darwin", Deps{}, v, Limits{}, nil, nil); !errors.Is(err, ErrGate) {
 				t.Errorf("Prepare: %v", err)
 			}
 			sp := &spy{}
@@ -112,7 +112,7 @@ func TestPrepareRecusaListaIncompleta(t *testing.T) {
 	f.deps.scanRoot = func(context.Context, Tree, Options) (RootScan, error) {
 		return RootScan{Incomplete: true, Err: "limite"}, nil
 	}
-	if _, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{}, nil); !errors.Is(err, ErrGate) {
+	if _, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{}, nil, nil); !errors.Is(err, ErrGate) {
 		t.Fatalf("err = %v", err)
 	}
 	if f.spy.calls.Load() != 0 {
@@ -125,7 +125,7 @@ func TestPrepareRecusaVolumeTrocadoNoMesmoPonto(t *testing.T) {
 	f.put(t, "$RECYCLE.BIN/a", "a")
 	v := f.v
 	v.Dev++ // outro dispositivo no mesmo ponto
-	if _, err := Prepare(context.Background(), "darwin", f.deps, v, Limits{}, nil); !errors.Is(err, ErrIdentity) {
+	if _, err := Prepare(context.Background(), "darwin", f.deps, v, Limits{}, nil, nil); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("err = %v", err)
 	}
 	if exists(f.path("$RECYCLE.BIN/a")) == false {
@@ -139,7 +139,7 @@ func TestTruncadoNaoEntraNoPlano(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		f.put(t, "$RECYCLE.BIN/n"+string(rune('a'+i)), "x")
 	}
-	p, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{MaxItems: 3}, nil)
+	p, err := Prepare(context.Background(), "darwin", f.deps, f.v, Limits{MaxItems: 3}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

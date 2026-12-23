@@ -17,9 +17,9 @@ import (
 	"github.com/PiluTech/toolkit/internal/exec"
 )
 
-// Contrato do PR 1 (docs/lixeiras.md): o pacote só LÊ. Todo comando é de leitura, sem Elevate e de uma lista fechada; nenhum
-// arquivo do pacote chama função que escreve, apaga, renomeia ou muda permissão; nada de rede nem de os/exec. O PR 2 acrescenta
-// o apagar num arquivo próprio (apagar.go): a única exceção é o Remove do *os.Root, chamado só lá.
+// Contrato (docs/lixeiras.md): a leitura do pacote só LÊ. Todo comando é de leitura, sem Elevate e de uma lista fechada; nenhum
+// arquivo do pacote chama função que escreve, apaga, renomeia ou muda permissão; nada de rede nem de os/exec. As exceções do
+// apagar: o Remove do *os.Root, só em apagar.go, e a remoção só de pasta, em rmdir_unix.go e rmdir_windows.go (sysByFile).
 
 func decodePS(t *testing.T, args []string) string {
 	t.Helper()
@@ -168,14 +168,40 @@ var errnoName = regexp.MustCompile(`^E[A-Z0-9]+$`)
 // constantes de erro e as chamadas de leitura que o pacote já usa.
 var sysAllowed = map[string]map[string]bool{
 	"syscall": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Errno": true, "Win32FileAttributeData": true,
-		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
+		"ByHandleFileInformation": true, "GetFileInformationByHandle": true, "OpenCurrentProcessToken": true, // SID da própria conta
+		"Handle": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
 	"golang.org/x/sys/unix": {"Stat_t": true, "Statfs_t": true, "Statfs": true, "Fstatfs": true, "Stat": true, "Lstat": true, "Fstat": true, "Errno": true},
 	"golang.org/x/sys/windows": {"Handle": true, "Errno": true, "GetFinalPathNameByHandle": true, "UTF16ToString": true,
 		"UTF16PtrFromString": true, "GetDiskFreeSpaceEx": true, "VOLUME_NAME_GUID": true, "FILE_ATTRIBUTE_REPARSE_POINT": true},
 }
 
-func sysNameOK(path, name string) bool {
-	return sysAllowed[path][name] || errnoName.MatchString(name)
+// sysByFile é a exceção da remoção só de pasta: estes nomes valem SÓ no arquivo citado.
+var sysByFile = map[string]map[string]map[string]bool{
+	"rmdir_unix.go": {"golang.org/x/sys/unix": {"Unlinkat": true, "AT_REMOVEDIR": true}},
+	"rmdir_windows.go": {"golang.org/x/sys/windows": {"CreateFile": true, "CloseHandle": true, "DELETE": true, "FILE_READ_ATTRIBUTES": true,
+		"FILE_SHARE_READ": true, "FILE_SHARE_WRITE": true, "FILE_SHARE_DELETE": true, "OPEN_EXISTING": true, "FILE_FLAG_BACKUP_SEMANTICS": true,
+		"FILE_FLAG_OPEN_REPARSE_POINT": true, "GetFileInformationByHandle": true, "ByHandleFileInformation": true,
+		"FILE_ATTRIBUTE_DIRECTORY": true, "FILE_ATTRIBUTE_READONLY": true, "SetFileInformationByHandle": true, "FileDispositionInfo": true,
+		"FileDispositionInfoEx":   true,
+		"ERROR_INVALID_PARAMETER": true, "ERROR_INVALID_FUNCTION": true, "ERROR_NOT_SUPPORTED": true, "ERROR_ACCESS_DENIED": true}},
+}
+
+func sysNameOK(file, path, name string) bool {
+	return sysAllowed[path][name] || sysByFile[file][path][name] || errnoName.MatchString(name)
+}
+
+// folderUnlinkat diz se a chamada é <unix>.Unlinkat(fd, nome, <unix>.AT_REMOVEDIR), com o mesmo pacote nos dois.
+func folderUnlinkat(c *ast.CallExpr, se *ast.SelectorExpr, sysNames map[string]string) bool {
+	id, ok := se.X.(*ast.Ident)
+	if !ok || se.Sel.Name != "Unlinkat" || sysNames[id.Name] != "golang.org/x/sys/unix" || len(c.Args) != 3 {
+		return false
+	}
+	flag, ok := c.Args[2].(*ast.SelectorExpr)
+	if !ok || flag.Sel.Name != "AT_REMOVEDIR" {
+		return false
+	}
+	pkg, ok := flag.X.(*ast.Ident)
+	return ok && pkg.Name == id.Name
 }
 
 // sourceViolations devolve o que um arquivo do pacote faz fora do contrato. Os campos `v.Mount` (não é chamada) são livres;
@@ -218,10 +244,16 @@ func sourceViolations(name, src string) []string {
 		}
 	}
 	calls := map[*ast.SelectorExpr]bool{}
+	// Unlinkat só na chamada direta unix.Unlinkat(fd, nome, unix.AT_REMOVEDIR): qualquer outro uso do nome (guardado em
+	// variável, passado adiante, entre parênteses, outro flag) é violação.
+	folderOnly := map[*ast.SelectorExpr]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok {
 			if se, ok := c.Fun.(*ast.SelectorExpr); ok {
 				calls[se] = true
+				if folderUnlinkat(c, se, sysNames) {
+					folderOnly[se] = true
+				}
 			}
 		}
 		return true
@@ -234,8 +266,10 @@ func sourceViolations(name, src string) []string {
 		}
 		if id, ok := se.X.(*ast.Ident); ok {
 			if path, sys := sysNames[id.Name]; sys {
-				if !sysNameOK(path, se.Sel.Name) {
+				if !sysNameOK(name, path, se.Sel.Name) {
 					out = append(out, fmt.Sprintf("%s: %s.%s fora da lista permitida de %s", name, id.Name, se.Sel.Name, path))
+				} else if se.Sel.Name == "Unlinkat" && !folderOnly[se] {
+					out = append(out, name+": Unlinkat só na chamada direta com unix.AT_REMOVEDIR (remove só pasta)")
 				}
 				return true
 			}
@@ -394,7 +428,7 @@ func fillElidedTypes(lit *ast.CompositeLit) {
 }
 
 // Nenhum arquivo do pacote (fora dos testes) escreve, apaga, renomeia, muda permissão, abre processo ou fala com a rede; só
-// apagar.go chama Remove (do *os.Root).
+// apagar.go chama Remove (do *os.Root) e só os rmdir_*.go usam as chamadas de remover pasta.
 func TestContratoPacoteSoLe(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -431,6 +465,18 @@ func TestContratoAutoteste(t *testing.T) {
 		{"Remove em outro arquivo", "x.go", `package p; func f(r R) { r.Remove("a") }`, 1},
 		{"os.Remove em apagar.go", removeFile, `package p; import "os"; func f() { os.Remove("a") }`, 1},
 		{"os.RemoveAll em apagar.go", removeFile, `package p; import "os"; func f() { os.RemoveAll("a") }`, 1},
+		{"Unlinkat com flag 0", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat(1, "a", 0) }`, 1},
+		{"Unlinkat com flag em variável", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f(n int) { unix.Unlinkat(1, "a", n) }`, 1},
+		{"Unlinkat guardado em variável", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { u := unix.Unlinkat; u(1, "a", 0) }`, 1},
+		{"Unlinkat como valor de pacote", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; var g = unix.Unlinkat`, 1},
+		{"Unlinkat como argumento", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { g(unix.Unlinkat) }`, 1},
+		{"Unlinkat entre parênteses", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { (unix.Unlinkat)(1, "a", 0) }`, 1},
+		{"Unlinkat com AT_REMOVEDIR de outro receptor", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f(x X) { unix.Unlinkat(1, "a", x.AT_REMOVEDIR) }`, 1},
+		{"Unlinkat sem argumentos", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat() }`, 1},
+		{"Unlinkat direto, só pasta", "rmdir_unix.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat(1, "a", unix.AT_REMOVEDIR) }`, 0},
+		{"Unlinkat direto com apelido", "rmdir_unix.go", `package p; import u "golang.org/x/sys/unix"; func f() { u.Unlinkat(1, "a", u.AT_REMOVEDIR) }`, 0},
+		{"Unlinkat fora do rmdir", "x.go", `package p; import "golang.org/x/sys/unix"; func f() { unix.Unlinkat(1, "a", unix.AT_REMOVEDIR) }`, 2},
+		{"disposition fora do rmdir", "x.go", `package p; import "golang.org/x/sys/windows"; func f() { windows.SetFileInformationByHandle(0, 4, nil, 0) }`, 1},
 		{"syscall.Unlink", "x.go", `package p; import "syscall"; func f() { syscall.Unlink("a") }`, 1},
 		{"syscall.Write", "x.go", `package p; import "syscall"; func f() { syscall.Write(1, nil) }`, 1},
 		{"syscall.Syscall", "x.go", `package p; import "syscall"; func f() { syscall.Syscall(1, 0, 0, 0) }`, 1},

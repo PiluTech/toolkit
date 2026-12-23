@@ -34,6 +34,7 @@ type lixBackend struct {
 
 	mu       sync.Mutex
 	rep      *lixeiras.Report
+	read     int // número da leitura em rep
 	prepared map[string]*lixPlanned
 	nextID   int
 }
@@ -41,6 +42,7 @@ type lixBackend struct {
 type lixPlanned struct {
 	vol    lixeiras.Volume
 	keys   map[string]bool // EntryKey das entradas escolhidas
+	chosen map[string]bool // dentre elas, as de outra conta ou computador que a pessoa marcou
 	shown  []lixeiras.Entry
 	rounds int
 }
@@ -69,6 +71,8 @@ func (b *lixBackend) Load(ctx context.Context) (tui.LixInfo, error) {
 	}
 	b.mu.Lock()
 	b.rep = rep
+	b.read++
+	read := b.read
 	b.mu.Unlock()
 
 	var cands []lixeiras.Volume
@@ -77,7 +81,7 @@ func (b *lixBackend) Load(ctx context.Context) (tui.LixInfo, error) {
 			cands = append(cands, vr.Volume)
 		}
 	}
-	info := tui.LixInfo{OS: printable(rep.OS)}
+	info := tui.LixInfo{Read: read, OS: printable(rep.OS)}
 	for _, s := range rep.Skipped {
 		info.Skipped = append(info.Skipped, textsafe.Line(s))
 	}
@@ -111,11 +115,17 @@ func (b *lixBackend) volume(vr lixeiras.VolumeReport, cands []lixeiras.Volume) t
 		out.Notes = append(out.Notes, lixeiras.NoteText(n.Code, b.lang))
 	}
 	for _, e := range vr.Entries {
-		le := tui.LixEntry{ID: lixeiras.EntryKey(e), Name: e.Name, Category: lixeiras.CategoryText(e.Category, b.lang), Origin: lixeiras.OriginText(e.Origin),
+		le := tui.LixEntry{ID: lixeiras.EntryKey(e), Name: lixeiras.ItemName(e), Explicit: e.Explicit, Category: lixeiras.CategoryText(e.Category, b.lang), Origin: lixeiras.OriginText(e.Origin),
 			Items: e.Items, Bytes: uint64(max(e.Bytes, 0)), Truncated: e.Truncated, Markable: lixeiras.Markable(e)}
 		le.Marked = le.Markable && e.DefaultMarked
+		if e.Explicit {
+			le.Tag = b.T("outra conta", "other account", "otra cuenta")
+			if e.Owner == "" {
+				le.Tag = b.T("dono não provado", "owner not proven", "dueño no probado")
+			}
+		}
 		switch {
-		case !le.Markable:
+		case !le.Markable || e.Explicit:
 			le.Note = lixeiras.EntryNote(e, b.lang)
 		case e.NotFollowed > 0:
 			le.Note = fmt.Sprintf(b.T("%d link(s)/itens especiais: só o próprio link sai", "%d link(s)/special item(s): only the link itself goes", "%d enlace(s)/elementos especiales: solo sale el propio enlace"), e.NotFollowed)
@@ -164,7 +174,7 @@ func (b *lixBackend) plan(p *lixPlanned, cands []lixeiras.Volume) tui.LixPlan {
 	}
 	token, ok := lixeiras.ConfirmToken(p.vol, cands)
 	out := tui.LixPlan{Text: textsafe.Multiline(lixeiras.PlanText(p.vol, p.shown, b.lang)), Entries: len(p.shown), Items: items, Bytes: uint64(max(bytes, 0)),
-		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok}
+		Volume: lixeiras.VolumeName(p.vol), Token: token, TokenOK: ok, Others: lixeiras.OthersText(p.shown, b.lang)}
 	out.ID = b.store(p)
 	return out
 }
@@ -182,9 +192,13 @@ func (b *lixBackend) candidates() []lixeiras.Volume {
 }
 
 // Plan formata o plano do que foi marcado a partir da última leitura (nenhum disco é tocado aqui).
-func (b *lixBackend) Plan(volID string, entryIDs []string) (tui.LixPlan, error) {
+// chosenIDs são os itens de outra conta ou computador que a pessoa marcou na tela: só eles contam como escolhidos.
+func (b *lixBackend) Plan(read int, volID string, entryIDs, chosenIDs []string) (tui.LixPlan, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if read != b.read {
+		return tui.LixPlan{}, tui.ErrLixStale
+	}
 	vr, ok := b.find(volID)
 	if !ok || !vr.Volume.Eligible || vr.Incomplete {
 		return tui.LixPlan{}, tui.ErrLixGone
@@ -197,18 +211,31 @@ func (b *lixBackend) Plan(volID string, entryIDs []string) (tui.LixPlan, error) 
 	if len(shown) == 0 {
 		return tui.LixPlan{}, errors.New(b.T("nada marcado que dê para apagar", "nothing marked that can be deleted", "nada marcado que se pueda borrar"))
 	}
-	return b.plan(&lixPlanned{vol: vr.Volume, keys: keys, shown: shown}, b.candidates()), nil
+	person := map[string]bool{}
+	for _, id := range chosenIDs {
+		person[id] = true
+	}
+	chosen := map[string]bool{}
+	for _, e := range shown {
+		if k := lixeiras.EntryKey(e); e.Explicit {
+			if !person[k] {
+				return tui.LixPlan{}, tui.ErrLixStale
+			}
+			chosen[k] = true
+		}
+	}
+	return b.plan(&lixPlanned{vol: vr.Volume, keys: keys, chosen: chosen, shown: shown}, b.candidates()), nil
 }
 
-func (d Deps) lixPrepareBy(ctx context.Context, v lixeiras.Volume, want func(lixeiras.Entry) bool) (LixPrepared, error) {
+func (d Deps) lixPrepareBy(ctx context.Context, v lixeiras.Volume, want func(lixeiras.Entry) bool, chosen map[string]bool) (LixPrepared, error) {
 	ld := d.Lixeiras.Deps
 	if ld.Runner == nil {
 		ld.Runner = d.runner()
 	}
 	if d.Lixeiras.PrepareBy != nil {
-		return d.Lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want)
+		return d.Lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want, chosen)
 	}
-	return lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want)
+	return lixeiras.PrepareBy(ctx, d.GOOS, ld, v, d.Lixeiras.Limits, want, chosen)
 }
 
 // Execute faz o que a CLI faz depois da confirmação: abre o volume (identidade no descritor e reconsulta ao sistema), lê o
@@ -220,7 +247,7 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 		return tui.LixExec{}, tui.ErrLixNoPlan
 	}
 	pctx, cancel := context.WithTimeout(ctx, lixeirasTimeout)
-	p, err := b.deps.lixPrepareBy(pctx, pl.vol, func(e lixeiras.Entry) bool { return pl.keys[lixeiras.EntryKey(e)] })
+	p, err := b.deps.lixPrepareBy(pctx, pl.vol, func(e lixeiras.Entry) bool { return pl.keys[lixeiras.EntryKey(e)] }, pl.chosen)
 	cancel()
 	// Ctrl+C ou sinal durante a preparação: seja o que for que ela devolveu, o apagar não começou (p só vale sem erro)
 	if ctx.Err() != nil {
@@ -241,7 +268,7 @@ func (b *lixBackend) Execute(ctx context.Context, planID string) (tui.LixExec, e
 		if len(fresh) == 0 {
 			return tui.LixExec{}, errors.New(b.T("o plano mudou e não há mais nada marcado para apagar: nada foi apagado", "the plan changed and nothing is left marked for deletion: nothing was deleted", "el plan cambió y ya no queda nada marcado para borrar: no se borró nada"))
 		}
-		np := &lixPlanned{vol: pl.vol, keys: pl.keys, shown: fresh, rounds: pl.rounds + 1}
+		np := &lixPlanned{vol: pl.vol, keys: pl.keys, chosen: pl.chosen, shown: fresh, rounds: pl.rounds + 1}
 		b.mu.Lock()
 		plan := b.plan(np, b.candidates())
 		b.mu.Unlock()

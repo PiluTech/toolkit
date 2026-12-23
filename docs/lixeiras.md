@@ -19,11 +19,12 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 
 | Nome | Categoria | Origem | Vem marcada | Pode apagar |
 |---|---|---|---|---|
-| `$RECYCLE.BIN` | lixeira | Windows | sim | sim |
-| `RECYCLER`, `RECYCLED` | lixeira | Windows | **só com prova no conteúdo** | sim |
-| `.Trashes` | lixeira | macOS | sim | sim |
-| `.Trash-<uid>` (só dígitos ASCII) | lixeira | Linux | sim | sim |
-| `.Trash` | lixeira | Linux | **só com prova no conteúdo** | sim |
+| `$RECYCLE.BIN` | lixeira | Windows | **só a pasta do SID atual** | sim |
+| `RECYCLER` | lixeira | Windows | **só a pasta do SID atual, com prova no conteúdo** | sim |
+| `RECYCLED` | lixeira | Windows | **não** (não tem pasta de SID: dono não provado) | só por escolha, com prova no conteúdo |
+| `.Trashes` | lixeira | macOS | **só a pasta do uid atual** | sim |
+| `.Trash-<uid>` (só dígitos ASCII) | lixeira | Linux | **só a do uid atual, no Linux** | sim |
+| `.Trash` | lixeira | Linux | **só a pasta do uid atual, com prova no conteúdo** | sim |
 | `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` | resto de sistema | macOS | **não** | sim |
 | `.DS_Store` (arquivo), `._*` (arquivo, só na raiz) | resto de sistema | macOS | **não** | sim |
 | `.DocumentRevisions-V100` | só mostrar | macOS | não | **nunca** (guarda versões de documentos) |
@@ -37,13 +38,34 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 letras/números** (+ extensão opcional: `$I0AB12Z.txt`; `$Receitas.docx` e `$resumo.txt` NÃO provam nada); `RECYCLED` com `INFO2` ou
 esse mesmo item. `desktop.ini` sozinho não prova nada (qualquer pasta tem um); `.Trash` com uma pasta de uid (só dígitos) que tenha `files` ou `info`. Sem prova ficam
 **desmarcadas** (`Evidence=false`, `why="sem-prova"`) e a tela diz "nome igual ao de uma lixeira, sem prova no conteúdo".
-`$RECYCLE.BIN` e `.Trashes` seguem marcadas (nome específico demais para ser pasta de usuário).
+`$RECYCLE.BIN` e `.Trashes` não pedem prova (nome específico demais para ser pasta de usuário).
 
-**`.Trash` no Linux** é dividida entre usuários (`.Trash/<uid>`, especificação freedesktop). Só é apagável quando **tudo no primeiro
-nível é uma pasta comum com o nome exato do uid de quem roda** (uma `.Trash` vazia passa, mas sem prova nunca é marcada). Com pasta
-de outro uid (inclusive `01000` para o uid 1000) fica `outro-usuario`; com nome que não é número, arquivo solto, link, erro de leitura
-ou uid desconhecido fica `nao-provado`. A prova é pelo nome (em FAT/exFAT o dono do arquivo vem da montagem) e é **refeita no disco
-pelo apagar**, antes do primeiro `Remove`; o que surgir depois dela fica.
+### De quem é cada lixeira
+
+O limpador **nunca marca sozinho** lixeira que não é da conta atual, em nenhum sistema.
+
+- **Pastas compartilhadas** (`.Trash`, `.Trashes`, `$RECYCLE.BIN`, `RECYCLER`) são **separadas por dono**: cada subpasta com nome de
+  uid (só dígitos) ou de SID vira um item próprio (`sub`, `owner` no JSON), com tamanho e id (`.Trashes/502`). A da conta atual vem
+  marcada; as outras vêm desmarcadas (`explicit`, `why="outra-conta"`). A pasta de cima só sai quando fica vazia.
+- **Conta atual:** no Linux e no macOS, o uid; no Windows, o SID lido do token do processo. O nome da pasta é a prova (em FAT/exFAT o
+  dono do arquivo vem da montagem); o dono real do arquivo só serve para perceber que mudou.
+- **Lixeira de outro sistema** (`.Trash-1000` vista no macOS ou no Windows): não há como provar o dono; aparece desmarcada.
+- **Como root (ou SYSTEM)** nada compartilhado vem marcado.
+- **Pasta compartilhada vazia** (sem nada dentro) vem marcada no próprio sistema, com a conta conhecida: não há nada de ninguém nela.
+  Vale para `.Trashes` e `$RECYCLE.BIN`; `.Trash` e `RECYCLER` vazias **não** vêm marcadas (nome ambíguo, sem prova no conteúdo).
+- **O número não é uma pessoa:** 501 (macOS) e 1000 (Linux) são o padrão do primeiro usuário e se repetem entre computadores. Por isso o
+  texto diz "outras contas ou computadores" e não promete que a parte marcada é de quem está usando.
+- **Não dá para provar = não se apaga** (`nao-provado`): arquivo solto, link, nome que não é uid nem SID, erro de leitura da pasta de
+  cima. `.DS_Store`, `._*` e `desktop.ini` soltos no primeiro nível não travam a parte de ninguém e **não são apagados junto**.
+
+**`$RECYCLE.BIN` sem pasta de SID:** há relato de que em exFAT/FAT o Windows grava `$I`/`$R` direto nela (**A VERIFICAR** em Windows
+real). Se não houver pasta de SID e tudo no primeiro nível for `$I`/`$R` (ou arquivo do sistema), ela vira um item de **dono não
+provado**: nunca marcado, só por escolha. O apagar refaz a prova, apaga só os `$I`/`$R` provados e tira a pasta se ficar vazia.
+
+**Escolher um item de outra conta:** na TUI, um a um com o espaço (`t` e `b` não o marcam, e a escolha não passa de uma leitura para a
+outra); na CLI, `--outra-conta <nome como o plano mostra>` junto de `--volume`. `--sim` sozinho nunca o inclui. O plano e a confirmação
+dizem quantos são e de que id, e o plano é mostrado de novo se os donos mudarem. O apagar **refaz a prova no disco** antes do primeiro
+`Remove` e desce **só** na pasta provada: o que surgir depois fica.
 
 Se um nome da lista aparece como o tipo errado (um link no lugar da pasta, um arquivo onde se espera pasta) a entrada vira
 `ignorado`: não é lida, não é seguida e nunca é apagável.
@@ -134,8 +156,8 @@ No Windows, se o `Get-Partition` de um disco falhar, as partições dele somem d
 - **Lista incompleta** (`incomplete`): erro no meio da leitura da raiz, corte em 200 000 entradas ou tempo esgotado. Volta com nota, **nunca**
   como "nenhuma lixeira", e **nada nela é apagável** (`why="lista-incompleta"`).
 - **Não apagável por inteiro** (`deletable=false`, com `why`): outro ponto de montagem dentro (`outro-ponto`), pasta não lida por inteiro
-  (`nao-lida`), leitura cortada (`leitura-cortada`), volume somente leitura, `.Trash-<uid>` de outro usuário no Linux, ou `.Trash`
-  com pasta de outro usuário (`outro-usuario`), `.Trash` no Linux com algo que não se prova ser do próprio usuário (`nao-provado`). **Link, ponto de reanálise e item especial dentro NÃO impedem mais (PR 2)**: o apagar é item a item e remove o
+  (`nao-lida`), leitura cortada (`leitura-cortada`), volume somente leitura, ou pasta compartilhada com algo de que não se prova o dono
+  (`nao-provado`). Lixeira de outra conta é apagável, mas só por escolha explícita (`outra-conta`). **Link, ponto de reanálise e item especial dentro NÃO impedem mais (PR 2)**: o apagar é item a item e remove o
   próprio link, sem seguir (`not_followed` continua só contando). `default_marked` é sempre `false` quando não é apagável.
 - Nome cru lido do diretório fica em `Entry.Raw` (o apagar reabre por ele); tela e JSON mostram só `Entry.Name` (escapado por
   `textsafe`); rótulo do volume, ponto de montagem e mensagens de erro também passam por `textsafe`/`jsonSafe` na saída.
@@ -179,7 +201,8 @@ No `--json` o stdout é só o JSON (o aviso de "lendo" só sai no texto, em stde
 `internal/lixeiras/contrato_test.go`: todo comando é `ReadOnly` e sem `Elevate`, de uma lista fechada; o script do Windows só usa
 `Get-*`/`ForEach-Object`/`Where-Object`/`ConvertTo-Json`, ASCII e sem aspas duplas; **nenhum arquivo do pacote chama função que
 escreve, apaga, renomeia ou muda permissão, nem importa `os/exec` ou `net`**. Sem resolver tipos, o contrato também recusa tipo próprio que contenha `exec.Cmd` e atribuição de `Name`/`Elevate`; escrita por ponteiro para o campo passa (limite escrito no teste). O PR 2 acrescenta o apagar num arquivo próprio (`apagar.go`) e esse
-teste passa a conhecer a única exceção (ver "Apagar").
+teste passa a conhecer as exceções: o `Remove` do `*os.Root` em `apagar.go` e a remoção só de pasta em `rmdir_unix.go`/`rmdir_windows.go`
+(ver "Apagar").
 
 ## Testes
 
@@ -207,13 +230,15 @@ teste passa a conhecer a única exceção (ver "Apagar").
 Apaga **de vez** (não move para outra lixeira).
 
 ```
-toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--sim] [--json]
+toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--outra-conta <item>]... [--dry-run] [--sim] [--json]
 ```
 
 - **Plano:** por volume, só o que está **marcado** (`[x]`): volume, pasta, sistema de origem, itens e tamanho. `--incluir` acrescenta
   restos de sistema pelo nome da lista (`.Spotlight-V100`, `.fseventsd`, `.TemporaryItems`, `.DS_Store`, `._*`; repetível). Nome
   desconhecido, "só mostrar" (`System Volume Information`...) ou lixeira dá erro **antes de ler qualquer coisa**. `RECYCLER`, `RECYCLED` e
   `.Trash` sem prova no conteúdo nunca entram. `--dry-run` mostra e não apaga.
+- **Outra conta ou computador:** o que ficou de fora é listado em "Ficam fora", com o comando para incluir. `--outra-conta` (repetível,
+  exige `--volume`) aceita só o nome exato de um item que existe; nome que não bate é erro, sem apagar nada.
 - **Confirmação:** digitada, com o **nome do volume como exibido**. Rótulo vazio, com caractere não imprimível ou repetido em outro
   candidato (`NO NAME`) não identifica o volume: vale o ponto de montagem. `--sim` substitui a digitação e **só junto de `--volume`**.
   Sem terminal e sem `--sim` (e sem `--dry-run`) = recusa antes de qualquer leitura. Rótulo só de espaços (inclusive espaços Unicode)
@@ -221,7 +246,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
 - **O plano vale por pouco tempo:** depois da confirmação o volume é aberto, a identidade provada e a raiz lida de novo. Se uma pasta foi
   trocada (identidade e `ModTime`: `SameFile` sozinho não percebe pasta recriada que herdou o inode) ou o conteúdo cresceu mais de 10% (+100 itens ou +1 MB), o plano é mostrado de novo e a confirmação pedida de
   novo (até 3 vezes). Com `--sim` não há a quem mostrar: **recusa com código ≠ 0**.
-- **`--json`:** o stdout é só o JSON (`dry_run`, `volumes[{volume, plan, result}]`); plano, pergunta e avisos vão para o stderr.
+- **`--json`:** o stdout é só o JSON (`dry_run`, `volumes[{volume, plan, left_out, result}]`); plano, pergunta e avisos vão para o stderr.
 - **Recusas nunca somem:** volume recusado (imagem, EFI, sistema), NTFS no macOS, somente leitura, lista incompleta, leitura cortada e lixeira
   bloqueada aparecem com o motivo (texto e `blocked` no `--json`). "Nada marcado para apagar" com código 0 só vale quando a leitura foi
   completa. Falha da listagem (`skipped`), lista incompleta ou qualquer recusa de um volume pedido por `--volume` saem com código ≠ 0.
@@ -234,7 +259,7 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
   afirma sobre o espaço liberado. No APFS (snapshots, liberação adiada) o livre pode subir menos ou depois: os dois números são mostrados
   separados de propósito.
 
-### Como apaga (`internal/lixeiras/apagar.go`, o único arquivo que remove)
+### Como apaga (`internal/lixeiras/apagar.go`, o único arquivo que decide o que remover)
 
 1. **Item a item pelo `os.Root` já aberto.** Nunca `RemoveAll`, nunca `Remove` com caminho composto, nunca por caminho. O `os.Root` impede
    sair do volume, mas **segue link que fica dentro dele**: por isso cada pasta é aberta como uma raiz própria (`OpenRoot`), o descritor aberto
@@ -254,6 +279,13 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    MESMA janela de 2 s, com o mesmo inode, não é percebida (o nome ainda tem de ser pasta de verdade, e link ou junção são pegos); (b) a
    conferência vem depois do `OpenRoot`, então um alvo de link que fica DENTRO da mesma raiz chega a ser aberto e é fechado sem ler nem
    apagar nada; (c) entre a conferência e o `Remove` de um NOME (um componente) o `Remove` nunca segue link nem apaga pasta cheia.
+   **Pasta só sai por remoção que só aceita pasta** (`unlinkat` com `AT_REMOVEDIR`; no Windows, o handle do item conferido como pasta):
+   um arquivo posto no lugar dela depois da prova fica, e o relatório diz "mudou" (menos na pasta de cima da conta: o erro da
+   remoção dela é ignorado, o arquivo fica e o item sai como `apagado`). A remoção só de pasta vale para a pasta de topo, a de cima e a da conta, a
+   `$RECYCLE.BIN` sem pasta de SID e cada subpasta. No Windows em FAT/exFAT, pasta somente leitura cai no `Remove` do `os.Root` depois de
+   provada como pasta (A VERIFICAR em VM). **Exceção ao "nunca por caminho":** no Windows, a remoção de pasta usa o caminho obtido do
+   handle da raiz aberta (GUID do volume). **Pior caso:** se uma pasta do meio virar junção nessa janela, sai uma pasta **vazia** de
+   mesmo nome, que pode estar **fora do disco**.
 2. **Identidade antes de CADA pasta de topo:** `st_dev`/serial do descritor da raiz (`checkIdentity`) **e** a reconsulta ao sistema com o
    mesmo UUID não vazio (`reconfirm`), mais `os.SameFile` com a identidade lida no plano. Falha de identidade interrompe o volume
    inteiro (o resto não é tocado). O portão (`volumeGate`/`entryGate`) é **refeito** ali, sem confiar em `Entry.Deletable`: o ponto de montagem `/` e a unidade do
@@ -267,15 +299,17 @@ toolkit lixeiras limpar [--volume <ponto>] [--incluir <nome>]... [--dry-run] [--
    mas a subpasta do próprio usuário (`.Trashes/<uid>`) deixa. Ela é aberta como raiz própria pelo caminho do ponto de montagem (já provado
    sem link), com a identidade amarrada: `.Trashes` e `<uid>` são pastas comuns no mesmo dispositivo, `<uid>` é do uid de quem roda, o
    descritor aberto é o arquivo que o `Lstat` viu, e depois de aberto os dois continuam os mesmos. O **item** passa a ser o conteúdo dela
-   (`sub` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de outros
-   usuários, que o toolkit não vê nem apaga. **Ao contrário**, o `.Trashes` **legível** (exFAT/FAT, sem o modo 1333 do Finder) é apagado
-   por inteiro, e isso inclui as pastas de outros usuários do Mac que usaram o disco: o plano diz isso. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes` segue "não lido".
-   **Linux:** a `.Trash-<uid>` de outro usuário fica `outro-usuario` e não apagável, e a `.Trash` só é apagável quando é toda do
-   próprio usuário (acima). No macOS e no Windows,
-   onde o dono não faz sentido para esse nome, vale a regra de antes.
+   (`sub` e `owner` no JSON); apaga-se **só o conteúdo**: nem `.Trashes` nem `<uid>` saem. O texto diz que existem outras subpastas, de
+   outras contas ou computadores, que o toolkit não vê nem apaga. O `.Trashes` **legível** (exFAT/FAT, sem o modo 1333 do Finder) é
+   separado por dono (acima). Como root esse caminho não é usado. Sem uid conhecido, ou se qualquer conferência falhar, o `.Trashes`
+   segue "não lido".
 5. **Nunca eleva, nunca muda permissão ou atributo** (sem `sudo`, UAC, `chmod`, `chflags`). O que o sistema recusar (`EACCES`, `EPERM`)
    fica no relatório. NTFS no macOS e volume somente leitura: recusa com motivo. **Somente leitura do Windows:** decidido **não** abrir
-   exceção neste PR (ela contradiria "só `Root.Remove`"); o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
+   exceção neste PR; o arquivo que o Windows recusar fica e entra no relatório. A VERIFICAR abaixo.
+   **Limite conhecido (Windows em FAT/exFAT; lido no código do Go 1.27.5, não testado):** o `Remove` do `os.Root` tira o atributo
+   somente leitura antes de apagar. Se o apagar falha depois (pasta que não está vazia, como a de cima com a de outra conta dentro),
+   o item fica **sem** o atributo. Vale para arquivo e para a pasta somente leitura que cai nesse `Remove` (item 1); nesse caminho,
+   um arquivo posto no lugar da pasta depois da prova também sairia.
 6. **Falha no meio:** segue nos outros itens; relatório do que saiu e do que ficou; código de saída ≠ 0. Arquivo que sumiu antes do
    `Remove` (FAT/exFAT apagam o `._x` junto com o `x`) não é falha.
 
@@ -299,7 +333,8 @@ um. O Ctrl+C (`os/signal`) fica na CLI.
 - `apagar_test.go` e `apagar_gate_test.go`: pasta temporária que o **próprio teste** cria e remove (`t.TempDir`) no papel de volume
   montado (identidade pelo `st_dev` real dela), com sentinelas fora da lixeira, links para fora e para dentro, pasta trocada por link
   (topo e subpasta, com gancho entre o `Lstat` e o `OpenRoot`), pasta recriada, falha no meio, Ctrl+C entre itens e dentro da pasta, `.Trashes`
-  1333 com `<uid>` próprio e de outro, e um `Remove` espião que prova **zero** chamadas em cada recusa. Rodam em qualquer SO.
+  1333 com `<uid>` próprio e de outro, e um `Remove` espião que prova **zero** chamadas em cada recusa. Rodam em qualquer SO. A separação por dono está em `dono_test.go`
+  (pacote, CLI e TUI).
 - `real_apagar_darwin_test.go` (macOS, **só imagens virtuais criadas e desanexadas pelo teste**): exFAT, FAT32, APFS e HFS+; sentinelas
   fora da lixeira conferidas byte a byte, alvo de link fora do volume, `.Trashes` 1333 (APFS/HFS+) e um **segundo volume no mesmo ponto**
   (a imagem A é desanexada e a B anexada no mesmo caminho entre o plano e o apagar: zero remoções). Rodar assim, FORA do sandbox:
@@ -370,10 +405,10 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
 
 ```
  SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
- marcados: 2 · 340 MB
+ marcados: 1 · 5 KB
  » Nota do volume.
- > [x] $RECYCLE.BIN  [lixeira · Windows] · 12 itens · 340 MB
-   [x] .Trashes  [lixeira · macOS] · 3 itens · 5 KB
+ > [ ] $RECYCLE.BIN/S-1-5-21-7-1001 · outra conta  [lixeira · Windows] · 12 i…
+   [x] .Trashes/501  [lixeira · macOS] · 3 itens · 5 KB
    [ ] .DS_Store  [resto de sistema · macOS] · 1 item · 6,1 KB
    [-] System Volume Information  [só mostrar · Windows] · 2 itens · 100 B · só…
 ────────────────────────────────────────────────────────────────────────────────
@@ -382,11 +417,11 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
 
 ```
  APAGAR DE VEZ AS PASTAS MARCADAS?
- SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há como desfazer.
+ SSD (/Volumes/SSD): 1 pasta(s), 3 itens, 5 KB. Não há como desfazer.
 
  Volume: SSD (/Volumes/SSD)
    Será apagado de vez:
-    - $RECYCLE.BIN
+    - .Trashes/501
    ! Não há como desfazer.
 
  >[ Cancelar ]<   ( Apagar de vez: digite o nome )
@@ -404,7 +439,7 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
  ✓ Apagado: 3 itens · 1,0 KB                                         [x] fechar
  RESULTADO DO APAGAR
  Volume: SSD
-   [ok] $RECYCLE.BIN: apagado por inteiro
+   [ok] .Trashes/501: apagado por inteiro
 ────────────────────────────────────────────────────────────────────────────────
  ↑↓ rolar  Esc voltar  ? ajuda  q sair
 ```
@@ -475,9 +510,11 @@ perder**, em exFAT ou FAT32 (NTFS no macOS é só leitura). Troque `NOME` pelo n
    permita (depois: Ajustes do Sistema › Privacidade e Segurança).
 4. Confira que o pendrive aparece na lista. O disco do Mac não aparece; uma imagem montada (a de um simulador, por exemplo) aparece recusada.
    Vá até o pendrive com `↑↓` e tecle `Enter`.
-5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
-   aparecerem, desmarcados. Se o pendrive já foi usado num Mac, `.Trashes` pode aparecer **marcada**: ela guarda o que você já jogou na lixeira
-   desse pendrive e será apagada junto. `p` mostra o plano sem apagar nada; tecle `Esc` para voltar à lista.
+5. Confira as marcas: no Mac, `$RECYCLE.BIN/S-1-5-21-1` e `.Trash-1000` vêm **desmarcadas** ("outra conta": não são da sua conta do
+   Mac); os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
+   aparecerem, desmarcados. Se o pendrive já foi usado num Mac, pode aparecer `.Trashes/<seu uid>` **marcada** (o que você já jogou na
+   lixeira desse pendrive, se o número for o seu) e outras `.Trashes/<uid>` desmarcadas, de outras contas ou computadores. Marque com **espaço**, uma a uma, `$RECYCLE.BIN/S-1-5-21-1` e `.Trash-1000` (`t`
+   não as marca). `p` mostra o plano sem apagar nada e diz quantas são de outra conta; tecle `Esc` para voltar à lista.
 6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer. Se a tela disser
    que o disco saiu com o pendrive ainda ligado, nada foi apagado: tecle `c`, abra o pendrive de novo, repita e anote o que aconteceu.
 7. Leia o resultado (o que saiu, o que ficou, o espaço livre), tecle `Esc` e depois `q` para sair.
