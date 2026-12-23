@@ -46,6 +46,7 @@ type LixEntry struct {
 	Marked    bool   // vem marcada por padrão (lixeira)
 	Markable  bool   // dá para marcar
 	Explicit  bool   // de outra conta ou computador: só marcada uma a uma, e a marca não sobrevive a uma nova leitura
+	Tag       string // etiqueta curta das Explicit, mostrada logo depois do nome
 	Note      string // por que não dá para marcar (ou a ressalva), vazio = nenhuma
 }
 
@@ -419,6 +420,7 @@ func cleanLixInfo(i LixInfo) LixInfo {
 		es := make([]LixEntry, len(v.Entries))
 		for n, e := range v.Entries {
 			e.Name, e.Category, e.Origin, e.Note = textsafe.Line(e.Name), textsafe.Line(e.Category), textsafe.Line(e.Origin), textsafe.Line(e.Note)
+			e.Tag = textsafe.Line(e.Tag)
 			es[n] = e
 		}
 		v.Entries = es
@@ -1032,6 +1034,9 @@ func (t *LixTab) entriesLines(w, h int) []string {
 			name = t.theme.Bold().Render(name)
 		}
 		line := " " + cursor + " " + box + " " + name
+		if e.Explicit && e.Tag != "" {
+			line += " · " + e.Tag
+		}
 		what := e.Category + " · " + e.Origin
 		if !narrow {
 			line += "  " + t.theme.Muted().Render("["+what+"]")
@@ -1039,7 +1044,7 @@ func (t *LixTab) entriesLines(w, h int) []string {
 		if s := t.size(e.Items, e.Bytes, e.Truncated); s != "" {
 			line += " · " + s
 		}
-		if (!e.Markable || e.Explicit) && e.Note != "" && !narrow {
+		if !e.Markable && e.Note != "" && !narrow {
 			line += " · " + e.Note
 		}
 		out = append(out, clip(line, w))

@@ -12,7 +12,7 @@ func lixForeignSample() LixInfo {
 	v := &i.Volumes[0]
 	v.Entries = []LixEntry{
 		{ID: "meu", Name: ".Trashes/501", Category: "lixeira", Origin: "macOS", Items: 1, Bytes: 10, Marked: true, Markable: true},
-		{ID: "outro", Name: ".Trashes/502", Category: "lixeira", Origin: "macOS", Items: 1, Bytes: 10, Markable: true, Explicit: true, Note: "id 502, de outra conta ou computador: só por escolha explícita"},
+		{ID: "outro", Name: ".Trashes/502", Category: "lixeira", Origin: "macOS", Items: 1, Bytes: 10, Markable: true, Explicit: true, Tag: "outra conta", Note: "id 502, de outra conta ou computador: só por escolha explícita"},
 	}
 	return i
 }
@@ -58,7 +58,8 @@ func TestLixOutraContaTemMotivoEAvisoNaConfirmacao(t *testing.T) {
 	be := &fakeLix{info: lixForeignSample(), plan: plan}
 	tab := openSSD(t, be, diagfmt.PT)
 	lkeys(tab, "down")
-	if v := lview(tab, 100, 22); !strings.Contains(v, ".Trashes/502") || !strings.Contains(v, "outra conta ou computador") {
+	// a etiqueta vem logo depois do nome: nem um nome comprido nem uma tela de 80 colunas a cortam
+	if v := lview(tab, 80, 22); !strings.Contains(v, ".Trashes/502 · outra conta") {
 		t.Errorf("lista:\n%s", v)
 	}
 	lkeys(tab, "space", "r")

@@ -115,6 +115,12 @@ func (b *lixBackend) volume(vr lixeiras.VolumeReport, cands []lixeiras.Volume) t
 		le := tui.LixEntry{ID: lixeiras.EntryKey(e), Name: lixeiras.ItemName(e), Explicit: e.Explicit, Category: lixeiras.CategoryText(e.Category, b.lang), Origin: lixeiras.OriginText(e.Origin),
 			Items: e.Items, Bytes: uint64(max(e.Bytes, 0)), Truncated: e.Truncated, Markable: lixeiras.Markable(e)}
 		le.Marked = le.Markable && e.DefaultMarked
+		if e.Explicit {
+			le.Tag = b.T("outra conta", "other account", "otra cuenta")
+			if e.Owner == "" {
+				le.Tag = b.T("dono não provado", "owner not proven", "dueño no probado")
+			}
+		}
 		switch {
 		case !le.Markable || e.Explicit:
 			le.Note = lixeiras.EntryNote(e, b.lang)
