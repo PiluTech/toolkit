@@ -49,3 +49,7 @@ jobs:
       - name: gate
         shell: bash
         run: ./scripts/ci.sh
+      - name: win_test.ps1 (instalador do Windows com release falsa local, PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: powershell -NoProfile -File scripts/bootstrap/win_test.ps1

@@ -92,7 +92,7 @@ O porquê de quase todas: o toolkit mexe na máquina de quem usa, às vezes como
 ## Armadilhas
 
 - No Windows o `TERM` não existe: não use para decidir se abre a TUI.
-- `win.ps1` é só ASCII (o PowerShell 5.1 lê sem BOM como ANSI), usa `throw` e nunca `exit`, e grava o PATH pelo registro, nunca por `SetEnvironmentVariable('Path')`. O `win_test.ps1` não roda no gate: rode na VM antes da release.
+- `win.ps1` é só ASCII (o PowerShell 5.1 lê sem BOM como ANSI), usa `throw` e nunca `exit`, e grava o PATH pelo registro, nunca por `SetEnvironmentVariable('Path')`. O `win_test.ps1` não roda no `check.sh` (o Mac não tem PowerShell): roda no job `windows-latest` do CI.
 - `unix.sh` executa tudo em `main()` na última linha (download cortado não roda nada).
 - Todo comando de apt, dnf, pacman e brew leva `LC_ALL=C`: a classificação de erro lê o texto.
 - `sudo -n` sem credencial é `ErrNotElevated`, não travamento esperando senha.
