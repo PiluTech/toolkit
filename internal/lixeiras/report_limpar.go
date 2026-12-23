@@ -228,7 +228,7 @@ func Blocked(vr VolumeReport, l diagfmt.Lang) (lines []string, blocking bool) {
 		}
 		lines = append(lines, fmt.Sprintf("%s: %s", ItemName(e), reason))
 		// a pasta de outra conta que não se lê não é algo que se pediu para apagar
-		blocking = blocking || !(e.foreign && e.Owner != "")
+		blocking = blocking || !e.foreign || e.Owner == ""
 	}
 	for _, n := range vr.Notes {
 		switch n.Code {

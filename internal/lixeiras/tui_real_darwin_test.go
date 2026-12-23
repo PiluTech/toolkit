@@ -111,8 +111,18 @@ func TestTUIVolumeVirtualReal(t *testing.T) {
 		t.Fatalf("a imagem de teste não está na lista:\n%s", view())
 	}
 	press(enter)
-	if v := view(); !strings.Contains(v, "[x] $RECYCLE.BIN") || !strings.Contains(v, "[x] .Trash-1000") {
+	// no macOS nenhuma das duas é da conta atual: vêm desmarcadas e se marcam uma a uma
+	if v := view(); !strings.Contains(v, "[ ] $RECYCLE.BIN/S-1-5-21-1") || !strings.Contains(v, "[ ] .Trash-1000") {
 		t.Fatalf("pastas:\n%s", v)
+	}
+	for i := 0; i < 12; i++ {
+		if l := selectedLine(view()); strings.Contains(l, "[ ] $RECYCLE.BIN") || strings.Contains(l, "[ ] .Trash-1000") {
+			press(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+		}
+		press(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if v := view(); !strings.Contains(v, "[x] $RECYCLE.BIN") || !strings.Contains(v, "[x] .Trash-1000") {
+		t.Fatalf("depois de marcar:\n%s", v)
 	}
 	press(tea.KeyPressMsg{Code: 'r', Text: "r"}, tea.KeyPressMsg{Code: 's', Text: "s"}, enter)
 	if _, err := os.Lstat(filepath.Join(mount, "$RECYCLE.BIN")); err != nil {

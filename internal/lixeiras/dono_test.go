@@ -115,7 +115,7 @@ func ownFix(t *testing.T) (f *volFix, own, other string) {
 	return f, own, other
 }
 
-func keysOf(t *testing.T, f *volFix, subs ...string) map[string]bool {
+func keysOf(t *testing.T, _ *volFix, subs ...string) map[string]bool {
 	t.Helper()
 	m := map[string]bool{}
 	for _, s := range subs {
@@ -180,9 +180,8 @@ func TestItemDeOutroSemEscolhaNaoEntraNemPassaNoPortao(t *testing.T) {
 		t.Fatalf("apagou a de outro sem escolha: %+v", res)
 	}
 	// e quem passa a rodar como outra conta (ou root) não leva o que vinha marcado
-	mine := f.prepareChosen(t, nil)
 	f.put(t, ".Trashes/"+strconv.Itoa(os.Getuid())+"/a", "a")
-	mine = f.prepareChosen(t, nil)
+	mine := f.prepareChosen(t, nil)
 	mine.deps.UID = func() (int, bool) { return 0, true }
 	before := f.spy.calls.Load()
 	if res := mine.Execute(context.Background()); f.spy.calls.Load() != before || res.OK() {

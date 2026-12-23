@@ -160,12 +160,33 @@ func TestApagarVolumeVirtualReal(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			v := volumeAt(t, mount)
-			p, err := Prepare(ctx, "darwin", realDeps(), v, Limits{}, nil, nil)
+			// no macOS só a .Trashes/<uid> é da conta atual: sem escolha, $RECYCLE.BIN e .Trash-1000 não entram
+			own := 0
+			if c.mode {
+				own = 1
+			}
+			def, err := Prepare(ctx, "darwin", realDeps(), v, Limits{}, nil, nil)
+			if err != nil {
+				t.Fatalf("Prepare: %v", err)
+			}
+			if len(def.Items()) != own {
+				t.Fatalf("plano sem escolha = %+v", def.Items())
+			}
+			def.Close()
+			chosen := map[string]bool{}
+			for _, vr := range Collect(ctx, "darwin", realDeps(), mount, Limits{}).Volumes {
+				for _, e := range vr.Entries {
+					if e.Explicit {
+						chosen[EntryKey(e)] = true
+					}
+				}
+			}
+			p, err := Prepare(ctx, "darwin", realDeps(), v, Limits{}, nil, chosen)
 			if err != nil {
 				t.Fatalf("Prepare: %v", err)
 			}
 			defer p.Close()
-			if want := 2; !c.mode && len(p.Items()) != want || c.mode && len(p.Items()) != 3 {
+			if len(p.Items()) != 2+own {
 				t.Fatalf("plano = %+v", p.Items())
 			}
 			res := p.Execute(ctx)
@@ -196,7 +217,7 @@ func TestApagarVolumeVirtualReal(t *testing.T) {
 
 			// um SEGUNDO volume no mesmo ponto de montagem entre o plano e o apagar: nada dele pode sair
 			writeAll(t, mount, trash)
-			p2, err := Prepare(ctx, "darwin", realDeps(), volumeAt(t, mount), Limits{}, nil, nil)
+			p2, err := Prepare(ctx, "darwin", realDeps(), volumeAt(t, mount), Limits{}, nil, chosen)
 			if err != nil {
 				t.Fatalf("Prepare 2: %v", err)
 			}
