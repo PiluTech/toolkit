@@ -21,6 +21,9 @@ import (
 // maxOwners é o teto de pastas de conta numa lixeira compartilhada: passou disso, nada ali é provado.
 const maxOwners = 256
 
+// maxFlat é o teto de itens soltos numa $RECYCLE.BIN sem pasta de conta: passou disso, nada ali é provado.
+const maxFlat = 10000
+
 // sharedPattern diz se o padrão é de uma pasta dividida em subpastas por conta.
 func sharedPattern(pattern string) bool {
 	switch pattern {
@@ -114,7 +117,9 @@ func ItemName(e Entry) string {
 type sharedList struct {
 	owners   []string // pastas com nome de conta
 	unproven bool     // há link, arquivo ou nome que não dá para provar (ou contas demais)
-	junk     bool     // só arquivos soltos do sistema
+	junk     []string // arquivos soltos do sistema
+	items    []string // $I/$R soltos em $RECYCLE.BIN, sem pasta de conta (relato em exFAT/FAT)
+	other    bool     // há link ou nome que não é de conta nem item da lixeira
 }
 
 func listShared(fsys Tree, name, pattern string) (sharedList, error) {
@@ -125,18 +130,24 @@ func listShared(fsys Tree, name, pattern string) (sharedList, error) {
 		case err == nil && kindOf(info) == "pasta" && validOwner(pattern, d.Name()):
 			l.owners = append(l.owners, d.Name())
 		case err == nil && kindOf(info) == "arquivo" && junkName(d.Name()):
-			l.junk = true
-		default:
+			l.junk = append(l.junk, d.Name())
+		case err == nil && pattern == "$RECYCLE.BIN" && recycleItem(d.Name()) && (kindOf(info) == "arquivo" || kindOf(info) == "pasta") && len(l.items) < maxFlat:
+			l.items = append(l.items, d.Name())
 			l.unproven = true
+		default:
+			l.unproven, l.other = true, true
 		}
 		return len(l.owners) <= maxOwners
 	})
 	sort.Strings(l.owners)
 	if len(l.owners) > maxOwners {
-		l.owners, l.unproven = nil, true
+		l.owners, l.unproven, l.other = nil, true, true
 	}
 	return l, err
 }
+
+// flat: sem pasta de conta e só com itens da lixeira (e arquivos do sistema). O dono não é provável: só sai por escolha.
+func (l sharedList) flat() bool { return len(l.owners) == 0 && len(l.items) > 0 && !l.other }
 
 // scanOwner lê a pasta de UMA conta dentro da lixeira compartilhada.
 func scanOwner(ctx context.Context, fsys Tree, top Entry, owner string, rootDev uint64, rootKnown bool, o Options) (Entry, error) {

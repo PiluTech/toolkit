@@ -20,7 +20,8 @@ ext4, btrfs, xfs etc. só o nome exato casa. A fonte da verdade é `internal/lix
 | Nome | Categoria | Origem | Vem marcada | Pode apagar |
 |---|---|---|---|---|
 | `$RECYCLE.BIN` | lixeira | Windows | **só a pasta do SID atual** | sim |
-| `RECYCLER`, `RECYCLED` | lixeira | Windows | **só a pasta do SID atual, com prova no conteúdo** | sim |
+| `RECYCLER` | lixeira | Windows | **só a pasta do SID atual, com prova no conteúdo** | sim |
+| `RECYCLED` | lixeira | Windows | **não** (não tem pasta de SID: dono não provado) | só por escolha, com prova no conteúdo |
 | `.Trashes` | lixeira | macOS | **só a pasta do uid atual** | sim |
 | `.Trash-<uid>` (só dígitos ASCII) | lixeira | Linux | **só a do uid atual, no Linux** | sim |
 | `.Trash` | lixeira | Linux | **só a pasta do uid atual, com prova no conteúdo** | sim |
@@ -54,6 +55,10 @@ O limpador **nunca marca sozinho** lixeira que não é da conta atual, em nenhum
   texto diz "outras contas ou computadores" e não promete que a parte marcada é de quem está usando.
 - **Não dá para provar = não se apaga** (`nao-provado`): arquivo solto, link, nome que não é uid nem SID, erro de leitura da pasta de
   cima. `.DS_Store`, `._*` e `desktop.ini` soltos no primeiro nível não travam a parte de ninguém e **não são apagados junto**.
+
+**`$RECYCLE.BIN` sem pasta de SID:** há relato de que em exFAT/FAT o Windows grava `$I`/`$R` direto nela (**A VERIFICAR** em Windows
+real). Se não houver pasta de SID e tudo no primeiro nível for `$I`/`$R` (ou arquivo do sistema), ela vira um item de **dono não
+provado**: nunca marcado, só por escolha. O apagar refaz a prova, apaga só os `$I`/`$R` provados e tira a pasta se ficar vazia.
 
 **Escolher um item de outra conta:** na TUI, um a um com o espaço (`t` e `b` não o marcam, e a escolha não passa de uma leitura para a
 outra); na CLI, `--outra-conta <nome como o plano mostra>` junto de `--volume`. `--sim` sozinho nunca o inclui. O plano e a confirmação
@@ -386,10 +391,10 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
 
 ```
  SSD (/VOLUMES/SSD) · EXFAT · USB · disk5
- marcados: 2 · 340 MB
+ marcados: 1 · 5 KB
  » Nota do volume.
- > [x] $RECYCLE.BIN  [lixeira · Windows] · 12 itens · 340 MB
-   [x] .Trashes  [lixeira · macOS] · 3 itens · 5 KB
+ > [ ] $RECYCLE.BIN/S-1-5-21-7-1001 · outra conta  [lixeira · Windows] · 12 i…
+   [x] .Trashes/501  [lixeira · macOS] · 3 itens · 5 KB
    [ ] .DS_Store  [resto de sistema · macOS] · 1 item · 6,1 KB
    [-] System Volume Information  [só mostrar · Windows] · 2 itens · 100 B · só…
 ────────────────────────────────────────────────────────────────────────────────
@@ -398,11 +403,11 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
 
 ```
  APAGAR DE VEZ AS PASTAS MARCADAS?
- SSD (/Volumes/SSD): 2 pasta(s), 15 itens, 340 MB. Não há como desfazer.
+ SSD (/Volumes/SSD): 1 pasta(s), 3 itens, 5 KB. Não há como desfazer.
 
  Volume: SSD (/Volumes/SSD)
    Será apagado de vez:
-    - $RECYCLE.BIN
+    - .Trashes/501
    ! Não há como desfazer.
 
  >[ Cancelar ]<   ( Apagar de vez: digite o nome )
@@ -420,7 +425,7 @@ Privacidade e Segurança › Volumes removíveis), leitura longa cancelável (`E
  ✓ Apagado: 3 itens · 1,0 KB                                         [x] fechar
  RESULTADO DO APAGAR
  Volume: SSD
-   [ok] $RECYCLE.BIN: apagado por inteiro
+   [ok] .Trashes/501: apagado por inteiro
 ────────────────────────────────────────────────────────────────────────────────
  ↑↓ rolar  Esc voltar  ? ajuda  q sair
 ```
@@ -491,9 +496,11 @@ perder**, em exFAT ou FAT32 (NTFS no macOS é só leitura). Troque `NOME` pelo n
    permita (depois: Ajustes do Sistema › Privacidade e Segurança).
 4. Confira que o pendrive aparece na lista. O disco do Mac não aparece; uma imagem montada (a de um simulador, por exemplo) aparece recusada.
    Vá até o pendrive com `↑↓` e tecle `Enter`.
-5. Confira as marcas: `$RECYCLE.BIN` e `.Trash-1000` marcadas; os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
+5. Confira as marcas: no Mac, `$RECYCLE.BIN/S-1-5-21-1` e `.Trash-1000` vêm **desmarcadas** ("outra conta": não são da sua conta do
+   Mac); os restos do próprio macOS (`._*`, `.Spotlight-V100`, `.fseventsd`), se
    aparecerem, desmarcados. Se o pendrive já foi usado num Mac, pode aparecer `.Trashes/<seu uid>` **marcada** (o que você já jogou na
-   lixeira desse pendrive, se o número for o seu) e outras `.Trashes/<uid>` desmarcadas, de outras contas ou computadores. `p` mostra o plano sem apagar nada; tecle `Esc` para voltar à lista.
+   lixeira desse pendrive, se o número for o seu) e outras `.Trashes/<uid>` desmarcadas, de outras contas ou computadores. Marque com **espaço**, uma a uma, `$RECYCLE.BIN/S-1-5-21-1` e `.Trash-1000` (`t`
+   não as marca). `p` mostra o plano sem apagar nada e diz quantas são de outra conta; tecle `Esc` para voltar à lista.
 6. Tecle `r`, leia a confirmação, digite o nome do pendrive (maiúsculas e minúsculas contam) e `Enter`. Não há como desfazer. Se a tela disser
    que o disco saiu com o pendrive ainda ligado, nada foi apagado: tecle `c`, abra o pendrive de novo, repita e anote o que aconteceu.
 7. Leia o resultado (o que saiu, o que ficou, o espaço livre), tecle `Esc` e depois `q` para sair.

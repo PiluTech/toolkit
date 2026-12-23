@@ -124,6 +124,7 @@ type Entry struct {
 	foreign bool
 	// emptyShared: pasta compartilhada sem nada dentro (só ela sai, e só se continuar vazia).
 	emptyShared bool
+	flat        bool // $RECYCLE.BIN com $I/$R soltos, sem pasta de conta
 }
 
 // Códigos de Entry.Why e de Entry.PermKind.

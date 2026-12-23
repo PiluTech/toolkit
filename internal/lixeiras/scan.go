@@ -228,7 +228,7 @@ func scanSharedTrash(ctx context.Context, fsys Tree, top Entry, spec Spec, rootD
 		return nil, false, nil //nolint:nilerr // a pasta não lista: walk dá o estado (sem permissão ou erro)
 	}
 	if len(l.owners) == 0 {
-		if !l.unproven && !l.junk {
+		if !l.unproven && len(l.junk) == 0 {
 			top.emptyShared = true
 			decide(&top, spec, o)
 			return []Entry{top}, true, nil
@@ -237,7 +237,18 @@ func scanSharedTrash(ctx context.Context, fsys Tree, top Entry, spec Spec, rootD
 		if err := walk(ctx, fsys, top.Raw, rootDev, rootKnown, o.Limits, &top); err != nil {
 			return nil, true, err
 		}
-		if top.State == StateOK {
+		switch {
+		case top.State != StateOK:
+		case l.flat():
+			for _, n := range l.junk { // ficam: não entram na conta do que sai
+				if fi, err := fsys.Lstat(top.Raw + "/" + n); err == nil {
+					top.Items--
+					top.Bytes -= fi.Size()
+				}
+			}
+			top.flat = true
+			decide(&top, spec, o)
+		default:
 			top.Deletable, top.Why = false, WhyUnproven
 		}
 		return []Entry{top}, true, nil

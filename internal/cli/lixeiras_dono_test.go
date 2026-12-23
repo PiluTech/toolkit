@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PiluTech/toolkit/internal/diagfmt"
+
 	"github.com/PiluTech/toolkit/internal/lixeiras"
 )
 
@@ -121,5 +123,22 @@ func TestLixBackendItemDeOutraContaSoVaiNaEscolhaExplicita(t *testing.T) {
 	_, _ = be.Execute(context.Background(), p.ID)
 	if len(got) != 1 || len(got[0]) != 1 || !got[0][other] {
 		t.Errorf("chosen = %v", got)
+	}
+}
+
+// Sem aspas o PowerShell expande $RECYCLE para vazio; o cmd não tira aspas simples, então a opção as aceita.
+func TestLimparNomeComCifraoVaiEntreAspas(t *testing.T) {
+	e := lixeiras.Entry{Raw: "$RECYCLE.BIN", Name: "$RECYCLE.BIN", Pattern: "$RECYCLE.BIN", Category: lixeiras.CatTrash, Sub: "$RECYCLE.BIN/S-1-5-21-9", Owner: "S-1-5-21-9",
+		Explicit: true, Deletable: true, Kind: "pasta", State: lixeiras.StateOK, Items: 1}
+	for _, goos := range []string{"windows", "darwin", "linux"} {
+		var b strings.Builder
+		printLeftOut(&b, goos, lixeiras.Volume{Mount: "E:"}, []lixeiras.Entry{e}, diagfmt.PT)
+		if !strings.Contains(b.String(), "--outra-conta '$RECYCLE.BIN/S-1-5-21-9'") {
+			t.Errorf("%s:\n%s", goos, b.String())
+		}
+	}
+	chosen, err := chooseOthers([]lixeiras.Entry{e}, []string{"'$RECYCLE.BIN/S-1-5-21-9'"}, diagfmt.PT)
+	if err != nil || !chosen[lixeiras.EntryKey(e)] {
+		t.Errorf("%v %v", chosen, err)
 	}
 }

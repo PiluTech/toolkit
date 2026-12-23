@@ -590,6 +590,8 @@ func (p *Prepared) removeTop(ctx context.Context, e Entry, it *ItemResult) {
 		p.emptyOwnTrashes(e, it, t)
 	case e.Sub != "":
 		p.removeOwnerDir(e, it, t)
+	case e.flat:
+		p.removeFlat(e, it, t)
 	case sharedPattern(e.Pattern):
 		p.removeEmptyShared(e, it, t)
 	case e.Kind == "arquivo":
@@ -655,7 +657,7 @@ func (p *Prepared) removeDirEntry(e Entry, it *ItemResult, t *tally) {
 
 // removeOwnerDir apaga a pasta de UMA conta dentro de uma lixeira compartilhada, e a de cima só se ela ficar vazia. A de
 // cima é conferida pela identidade sem o ModTime (apagar a pasta de outra conta escolhida antes o muda); a da conta, por
-// inteiro. O apagar só desce no nome provado (onlyTop): o que mais houver ou surgir ali fica.
+// inteiro. O apagar só desce no nome provado (only): o que mais houver ou surgir ali fica.
 func (p *Prepared) removeOwnerDir(e Entry, it *ItemResult, t *tally) {
 	fi, err := p.root.Lstat(e.Raw)
 	if err != nil {
@@ -697,7 +699,7 @@ func (p *Prepared) removeOwnerDir(e Entry, it *ItemResult, t *tally) {
 	if p.deps.afterProof != nil {
 		p.deps.afterProof()
 	}
-	t.onlyTop = e.Owner
+	t.only, t.onlyDirs = map[string]bool{e.Owner: true}, true
 	if p.emptied == nil {
 		p.emptied = map[string]bool{}
 	}
@@ -742,6 +744,52 @@ func (p *Prepared) removeEmptyShared(e Entry, it *ItemResult, t *tally) {
 	}
 }
 
+// removeFlat apaga os $I/$R soltos de uma $RECYCLE.BIN sem pasta de conta: refaz a prova no descritor aberto, apaga só os nomes
+// provados e tira a pasta só se ficar vazia.
+func (p *Prepared) removeFlat(e Entry, it *ItemResult, t *tally) {
+	fi, err := p.root.Lstat(e.Raw)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			it.Status = StatusDone
+			return
+		}
+		skip(it, LeftError, err)
+		return
+	}
+	if kindOf(fi) != "pasta" || !p.deps.same()(fi, e.ident) || !fi.ModTime().Equal(e.ident.ModTime()) || (t.rootKnown && !sameDev(fi, t.rootDev)) {
+		skip(it, LeftChanged, nil)
+		return
+	}
+	sub, err := openVerified(p.deps, p.root, e.Raw, fi)
+	if err != nil {
+		if errors.Is(err, errChanged) {
+			skip(it, LeftChanged, nil)
+		} else {
+			skip(it, leftCode(err), err)
+		}
+		return
+	}
+	defer func() { _ = sub.Close() }()
+	l, err := listShared(FromFS(sub.FS()), ".", e.Pattern)
+	if err != nil || !l.flat() {
+		skip(it, LeftChanged, err)
+		return
+	}
+	if p.deps.afterProof != nil {
+		p.deps.afterProof()
+	}
+	t.only = map[string]bool{}
+	for _, n := range l.items {
+		t.only[n] = true
+	}
+	t.empty(sub, "", 0)
+	_ = sub.Close() // antes de remover a própria pasta (no Windows não se remove pasta aberta)
+	if t.interrupted || len(t.left)+t.leftMore > 0 {
+		return
+	}
+	_ = p.deps.rm(p.root, e.Raw) // com algo dentro (desktop.ini, o que surgiu) ela fica
+}
+
 // emptyOwnTrashes esvazia o CONTEÚDO de .Trashes/<uid> (do próprio usuário). Nunca remove o .Trashes nem a subpasta, e não toca
 // nas subpastas dos outros usuários.
 func (p *Prepared) emptyOwnTrashes(e Entry, it *ItemResult, t *tally) {
@@ -778,9 +826,11 @@ type tally struct {
 	left        []Left
 	leftMore    int
 	interrupted bool
-	onlyTop     string // lixeira compartilhada: no primeiro nível só esta pasta é apagada
-	touched     *bool
-	anyRemoved  *bool
+	// lixeira compartilhada: no primeiro nível só estes nomes, já provados, são apagados (nil = tudo); onlyDirs: têm de ser pasta
+	only       map[string]bool
+	onlyDirs   bool
+	touched    *bool
+	anyRemoved *bool
 }
 
 func (t *tally) addLeft(rel, code string, err error) {
@@ -826,7 +876,7 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 		t.addLeft(rel+".", leftCode(err), err)
 	}
 	for _, n := range names {
-		if depth == 0 && t.onlyTop != "" && n != t.onlyTop {
+		if depth == 0 && t.only != nil && !t.only[n] {
 			continue // o resto da lixeira compartilhada não é deste item
 		}
 		if t.ctx.Err() != nil { // Ctrl+C é conferido a cada item
@@ -843,7 +893,7 @@ func (t *tally) empty(dir *os.Root, rel string, depth int) {
 			}
 			continue
 		}
-		if depth == 0 && t.onlyTop != "" && kindOf(fi) != "pasta" {
+		if depth == 0 && t.onlyDirs && kindOf(fi) != "pasta" {
 			t.addLeft(rel+n, LeftChanged, nil)
 			continue
 		}

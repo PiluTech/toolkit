@@ -231,6 +231,9 @@ func others(entries []lixeiras.Entry) []lixeiras.Entry {
 func chooseOthers(entries []lixeiras.Entry, names []string, l diagfmt.Lang) (map[string]bool, error) {
 	chosen := map[string]bool{}
 	for _, n := range names {
+		if len(n) > 1 && strings.HasPrefix(n, "'") && strings.HasSuffix(n, "'") { // o cmd do Windows entrega as aspas ao programa
+			n = n[1 : len(n)-1]
+		}
 		found := false
 		var have []string
 		for _, e := range others(entries) {
@@ -265,10 +268,13 @@ func printLeftOut(w io.Writer, goos string, v lixeiras.Volume, items []lixeiras.
 	if len(items) == 0 {
 		return
 	}
-	// no sh, o $ de $RECYCLE.BIN precisa de aspas simples; o cmd do Windows as levaria ao pé da letra
+	// aspas simples: sh e PowerShell não expandem o $ de $RECYCLE.BIN; o cmd as entrega, e --outra-conta as tira
 	arg := func(s string) string {
 		s = textsafe.Line(s)
-		if goos != "windows" && strings.ContainsAny(s, "$ ") {
+		if strings.ContainsAny(s, "$ ") {
+			if goos == "windows" {
+				return "'" + strings.ReplaceAll(s, "'", "''") + "'" // PowerShell
+			}
 			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 		}
 		return s

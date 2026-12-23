@@ -100,7 +100,7 @@ func TestApagarLixeiraCompartilhadaSoDesceNaPastaProvada(t *testing.T) {
 	}
 	defer func() { _ = root.Close() }()
 	var touched, removed bool
-	tl := &tally{ctx: context.Background(), deps: f.deps, touched: &touched, anyRemoved: &removed, maxDepth: 64, onlyTop: "1000"}
+	tl := &tally{ctx: context.Background(), deps: f.deps, touched: &touched, anyRemoved: &removed, maxDepth: 64, only: map[string]bool{"1000": true}, onlyDirs: true}
 	tl.empty(root, "", 0)
 	if exists(f.path(".Trash/1000")) || !exists(f.path(".Trash/1001/files/b")) || !exists(f.path(".Trash/novo.txt")) || len(tl.left) != 0 {
 		t.Errorf("left=%+v", tl.left)
