@@ -159,7 +159,7 @@ Rotação: refaça o comando do segredo; revogue a chave antiga no App Store Con
   `permissions: contents: read` e **nenhum segredo, environment ou permissão de escrita**: PR de fork roda sem ver
   nada. Só runners **padrão** (gratuitos em repo público); larger runner e self-hosted são reprovados por
   `scripts/check-workflows.sh`. O `release.yml` continua **só por tag** e é o único que vê segredo.
-- **macOS do release fixo em `macos-15`** (não `macos-latest`): a assinatura sai sempre da mesma imagem; troque de
+- **macOS do release fixo em `macos-26`** (era `macos-15` até 24/12/2026, quando o GitHub ficou duas vezes sem Mac dessa imagem) (não `macos-latest`): a assinatura sai sempre da mesma imagem; troque de
   propósito, num PR, quando quiser subir. **`setup-go` com `cache: false` no release**: nenhum cache de build é
   restaurado num job que produz binário assinado.
 - **CODEOWNERS** (`.github/CODEOWNERS`): `.github/workflows/`, `scripts/release*.sh`, `docs/release.md` e o próprio

